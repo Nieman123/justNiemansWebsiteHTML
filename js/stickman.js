@@ -23,11 +23,11 @@
   const hint = document.createElement("div");
   hint.id = "stickman-hint";
   hint.textContent =
-    "Control mode: A/D or arrows, Space to jump. Click again to exit.";
+    "A/D or arrows to move. Press Space twice to double jump, S or ↓ to ground pound. Esc to exit.";
   hint.setAttribute("aria-hidden", "true");
-  stickman.appendChild(hint);
+  stickman.setAttribute("aria-describedby", hint.id);
 
-  document.body.appendChild(stickman);
+  document.body.append(stickman, hint);
 
   const BACKSLASH = "\\";
   const DEFAULT_FRAME_LINES = 4;
@@ -135,6 +135,11 @@
         ],
         AIR_LINES
       ),
+      frameDuration: 160,
+      loop: false,
+    },
+    dive: {
+      frames: buildFrames([["  o", " /|" + BACKSLASH, "  |", "  v"].join("\n")]),
       frameDuration: 160,
       loop: false,
     },
@@ -284,6 +289,9 @@
   const JUMP_SPEED = 1200;
   const IDLE_JUMP_SPEED = 560;
   const JUMP_CUT_SPEED = 280;
+  const AIR_JUMP_SPEED = 840;
+  const AIR_JUMP_CUT_SPEED = 520;
+  const GROUND_POUND_SPEED = 1500;
   const GROUND_MARGIN = 6;
   const IDLE_TARGET_TTL = 6000;
   const LAND_SQUASH_DURATION = 140;
@@ -361,6 +369,8 @@
     idleRestUntil: 0,
     lastIdleJumpAt: 0,
     currentPlatform: null,
+    airJumpUsed: false,
+    diving: false,
     animName: "idle",
     animFrame: 0,
     animNextAt: 0,
@@ -396,6 +406,7 @@
     sprint: false,
     jump: false,
     jumpHeld: false,
+    dive: false,
   };
 
   const isTouchCapable =
@@ -442,6 +453,7 @@
   let platforms = [];
   let rafId = null;
   let hintShown = false;
+  let encoreShown = false;
 
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -539,18 +551,19 @@
 
   function bindHoldButton(btn, onStart, onEnd) {
     let activePointer = null;
+    let heldKey = null;
 
     function end(e) {
       if (activePointer === null || e.pointerId !== activePointer) return;
-      if (btn.hasPointerCapture(activePointer)) {
-        btn.releasePointerCapture(activePointer);
-      }
       activePointer = null;
+      if (btn.hasPointerCapture(e.pointerId)) {
+        btn.releasePointerCapture(e.pointerId);
+      }
       onEnd();
     }
 
     btn.addEventListener("pointerdown", (e) => {
-      if (!state.control) return;
+      if (!state.control || e.button !== 0) return;
       if (activePointer !== null) return;
       activePointer = e.pointerId;
       btn.setPointerCapture(e.pointerId);
@@ -560,6 +573,29 @@
     btn.addEventListener("pointerup", end);
     btn.addEventListener("pointercancel", end);
     btn.addEventListener("lostpointercapture", end);
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      if (e.repeat || heldKey) return;
+      heldKey = e.key;
+      onStart();
+    });
+    btn.addEventListener("keyup", (e) => {
+      if (e.key !== heldKey) return;
+      e.preventDefault();
+      heldKey = null;
+      onEnd();
+    });
+    btn.addEventListener("blur", () => {
+      if (!heldKey) return;
+      heldKey = null;
+      onEnd();
+    });
+    btn.addEventListener("click", (e) => {
+      if (e.detail !== 0) return;
+      onStart();
+      onEnd();
+    });
   }
 
   function ensureTouchHud() {
@@ -610,10 +646,8 @@
           gap: 8px;
         }
         .stickman-hud-right {
-          left: 50%;
-          right: auto;
+          right: calc(12px + env(safe-area-inset-right));
           align-items: center;
-          transform: translateX(-50%);
         }
         .stickman-hud-pad {
           display: flex;
@@ -644,6 +678,9 @@
           min-height: 36px;
           font-size: 12px;
           border-radius: 10px;
+        }
+        .stickman-hud-action {
+          font-size: 13px;
         }
         .stickman-hud-tip {
           padding: 6px 8px;
@@ -687,7 +724,7 @@
 
     const tip = document.createElement("div");
     tip.className = "stickman-hud-tip";
-    tip.textContent = "Touch controls enabled";
+    tip.textContent = "Tap Jump again in the air. Drop to dive.";
     tip.setAttribute("aria-hidden", "true");
 
     const exitBtn = createHudButton(
@@ -705,8 +742,13 @@
 
     const rightWrap = document.createElement("div");
     rightWrap.className = "stickman-hud-right";
-    const jumpBtn = createHudButton("⤒", "Jump", "stickman-hud-btn");
-    rightWrap.append(jumpBtn);
+    const jumpBtn = createHudButton(
+      "Jump", "Jump or double jump", "stickman-hud-btn stickman-hud-action"
+    );
+    const diveBtn = createHudButton(
+      "Drop", "Drop to ground pound", "stickman-hud-btn stickman-hud-action"
+    );
+    rightWrap.append(jumpBtn, diveBtn);
 
     hud.append(box, leftWrap, rightWrap);
     document.body.appendChild(hud);
@@ -715,6 +757,7 @@
       left: leftBtn,
       right: rightBtn,
       jump: jumpBtn,
+      dive: diveBtn,
       exit: exitBtn,
       tip,
     };
@@ -737,28 +780,22 @@
         input.right = false;
       }
     );
-    bindHoldButton(
-      jumpBtn,
-      () => {
-        input.jump = true;
-        input.jumpHeld = true;
-        registerJumpPress(performance.now());
-      },
-      () => {
-        input.jumpHeld = false;
-        input.jump = false;
-        const cutSpeed = getEffectiveJumpSpeed(JUMP_CUT_SPEED);
-        if (state.vy < -cutSpeed) {
-          state.vy = -cutSpeed;
-        }
-      }
-    );
+    bindHoldButton(jumpBtn, pressJump, releaseJump);
+    diveBtn.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      input.dive = true;
+    });
+    diveBtn.addEventListener("click", (e) => {
+      if (e.detail === 0) input.dive = true;
+    });
 
     exitBtn.addEventListener("click", () => {
       setControlMode(false);
+      stickman.focus({ preventScroll: true });
     });
 
-    [leftBtn, rightBtn, jumpBtn, exitBtn].forEach((btn) => {
+    [leftBtn, rightBtn, jumpBtn, diveBtn, exitBtn].forEach((btn) => {
       btn.addEventListener("contextmenu", (e) => e.preventDefault());
     });
   }
@@ -769,7 +806,7 @@
     touchButtons.tip.classList.add("is-visible");
     window.setTimeout(() => {
       touchButtons.tip.classList.remove("is-visible");
-    }, 2000);
+    }, 4500);
   }
 
   function updateTouchHudVisibility() {
@@ -778,24 +815,22 @@
     const visible = state.control && shouldUseTouchHud();
     touchHud.classList.toggle("is-visible", visible);
     touchHud.setAttribute("aria-hidden", visible ? "false" : "true");
-    if (visible) {
-      schedulePlatformRefresh();
-    }
+    schedulePlatformRefresh();
     if (touchButtons) {
-      [touchButtons.left, touchButtons.right, touchButtons.jump, touchButtons.exit].forEach(
-        (btn) => {
-          btn.disabled = !visible;
-        }
-      );
+      const { left, right, jump, dive, exit } = touchButtons;
+      [left, right, jump, dive, exit].forEach((btn) => {
+        btn.disabled = !visible;
+      });
     }
     if (!visible) {
       input.left = false;
       input.right = false;
       input.jump = false;
       input.jumpHeld = false;
+      input.dive = false;
       return;
     }
-    if (isTouchCapable && !touchHintShown) {
+    if (isTouchCapable) {
       showTouchHudHint();
     }
   }
@@ -1568,7 +1603,34 @@
     hint.classList.add("is-visible");
     window.setTimeout(() => {
       hint.classList.remove("is-visible");
-    }, 3500);
+    }, 6500);
+  }
+
+  function resetControlInput() {
+    input.left = false;
+    input.right = false;
+    input.sprint = false;
+    input.jump = false;
+    input.jumpHeld = false;
+    input.dive = false;
+  }
+
+  function pressJump() {
+    if (input.jumpHeld) return;
+    input.jump = true;
+    input.jumpHeld = true;
+    registerJumpPress(performance.now());
+  }
+
+  function releaseJump() {
+    if (!input.jumpHeld) return;
+    input.jumpHeld = false;
+    const cutSpeed = getEffectiveJumpSpeed(
+      state.airJumpUsed ? AIR_JUMP_CUT_SPEED : JUMP_CUT_SPEED
+    );
+    if (state.vy < -cutSpeed) {
+      state.vy = -cutSpeed;
+    }
   }
 
   function setControlMode(enabled) {
@@ -1593,16 +1655,15 @@
     state.animNextAt = 0;
     resetLegacyJumpPresses();
 
-    input.left = false;
-    input.right = false;
-    input.sprint = false;
-    input.jump = false;
-    input.jumpHeld = false;
+    resetControlInput();
+    state.diving = false;
+    stickman.classList.remove("is-diving");
+    if (!enabled) hint.classList.remove("is-visible");
 
     updateTouchHudVisibility();
 
     if (enabled) {
-      showHintOnce();
+      if (!isTouchCapable) showHintOnce();
       startLoop();
     } else if (idleEnabled) {
       state.idleTarget = null;
@@ -1726,6 +1787,12 @@
 
     state.vx = clamp(state.vx, -maxSpeed, maxSpeed);
 
+    if (input.dive && !locked && !state.onGround && !state.diving) {
+      state.diving = true;
+      stickman.classList.add("is-diving");
+    }
+    input.dive = false;
+
     if (inputLocked) {
       input.jump = false;
       input.jumpHeld = false;
@@ -1733,9 +1800,9 @@
     if (now < state.jumpLockedUntil) {
       input.jump = false;
     }
-    if (input.jump) {
+    if (input.jump && !state.diving) {
       if (state.onGround) {
-        state.vy = -getEffectiveJumpSpeed(JUMP_SPEED);
+        state.vy = -getEffectiveJumpSpeed(input.jumpHeld ? JUMP_SPEED : JUMP_CUT_SPEED);
         state.onGround = false;
         if (zoneState.activeType === "lowGravity") {
           const count = reducedMotion ? 0 : 3;
@@ -1751,9 +1818,17 @@
         if (zoneState.activeType === "invertGravity") {
           triggerInvertGravity(now);
         }
+      } else if (!state.airJumpUsed) {
+        state.airJumpUsed = true;
+        state.vy = -getEffectiveJumpSpeed(
+          input.jumpHeld ? AIR_JUMP_SPEED : AIR_JUMP_CUT_SPEED
+        );
+        if (!reducedMotion) {
+          spawnBurstParticles(state.x + state.width / 2, state.y + state.height, 5, "#9ff4ff");
+        }
       }
-      input.jump = false;
     }
+    input.jump = false;
   }
 
   // Idle vibe selection + state transitions.
@@ -1943,7 +2018,7 @@
     const wasOnGround = state.onGround;
 
     const gravity = getEffectiveGravity();
-    state.vy += gravity * dt;
+    state.vy = state.diving ? GROUND_POUND_SPEED : state.vy + gravity * dt;
     state.vy = clamp(state.vy, -MAX_FALL_SPEED, MAX_FALL_SPEED);
 
     let nextX = state.x + state.vx * dt;
@@ -2000,6 +2075,23 @@
     }
 
     if (!wasOnGround && state.onGround) {
+      state.airJumpUsed = false;
+      if (state.diving) {
+        state.diving = false;
+        stickman.classList.remove("is-diving");
+        if (!reducedMotion) {
+          spawnBurstParticles(state.x + state.width / 2, state.y + state.height, 9, "#ffc0ed");
+        }
+        if (!encoreShown && landedEl?.matches("#linksList > .link-btn:nth-child(3)")) {
+          encoreShown = true;
+          const encore = document.createElement("span");
+          encore.className = "stickman-encore";
+          encore.setAttribute("aria-hidden", "true");
+          encore.textContent = "♪ afters? ♫";
+          stickman.appendChild(encore);
+          window.setTimeout(() => encore.remove(), 2200);
+        }
+      }
       const strength = Math.min(1, impactSpeed / MAX_FALL_SPEED);
       state.landSquashUntil = now + LAND_SQUASH_DURATION;
       state.landSquashStrength = strength;
@@ -2034,6 +2126,7 @@
 
   // Animation state selection based on physics.
   function resolveAnimationName() {
+    if (state.diving) return "dive";
     if (!state.onGround) {
       return state.vy < 0 ? "jump" : "fall";
     }
@@ -2237,8 +2330,20 @@
   }
 
   function handleKeyDown(e) {
-    if (!state.control) return;
+    if (!state.control || e.defaultPrevented) return;
     const key = e.key.toLowerCase();
+    if (key === "escape") {
+      e.preventDefault();
+      setControlMode(false);
+      if (e.target?.closest?.(".stickman-hud")) stickman.focus({ preventScroll: true });
+      return;
+    }
+    if (
+      e.ctrlKey || e.altKey || e.metaKey ||
+      e.target?.isContentEditable ||
+      e.target?.closest?.("input, textarea, select") ||
+      (key === " " && e.target?.closest?.(".stickman-hud button"))
+    ) return;
 
     if (key === "arrowleft" || key === "a") {
       input.left = true;
@@ -2249,9 +2354,11 @@
       e.preventDefault();
     }
     if (key === "arrowup" || key === "w" || key === " " || key === "spacebar") {
-      input.jump = true;
-      input.jumpHeld = true;
-      registerJumpPress(performance.now());
+      if (!e.repeat) pressJump();
+      e.preventDefault();
+    }
+    if (key === "arrowdown" || key === "s") {
+      if (!e.repeat) input.dive = true;
       e.preventDefault();
     }
     if (key === "shift") {
@@ -2261,7 +2368,7 @@
   }
 
   function handleKeyUp(e) {
-    if (!state.control) return;
+    if (!state.control || e.defaultPrevented) return;
     const key = e.key.toLowerCase();
 
     if (key === "arrowleft" || key === "a") {
@@ -2273,11 +2380,8 @@
       e.preventDefault();
     }
     if (key === "arrowup" || key === "w" || key === " " || key === "spacebar") {
-      input.jumpHeld = false;
-      const cutSpeed = getEffectiveJumpSpeed(JUMP_CUT_SPEED);
-      if (state.vy < -cutSpeed) {
-        state.vy = -cutSpeed;
-      }
+      if (!input.jumpHeld) return;
+      releaseJump();
       e.preventDefault();
     }
     if (key === "shift") {
@@ -2292,6 +2396,7 @@
     state.y = clamp(state.y, 0, Math.max(0, window.innerHeight - state.height));
     schedulePlatformRefresh();
     updateTouchHudVisibility();
+    if (!state.running) render(performance.now());
   }
 
   stickman.addEventListener("click", () => {
@@ -2307,7 +2412,7 @@
       return;
     }
 
-    if (e.key === "Escape") {
+    if (e.key === "Enter") {
       e.preventDefault();
       setControlMode(false);
     }
@@ -2315,6 +2420,7 @@
 
   window.addEventListener("keydown", handleKeyDown);
   window.addEventListener("keyup", handleKeyUp);
+  window.addEventListener("blur", resetControlInput);
   window.addEventListener("scroll", schedulePlatformRefresh, { passive: true });
   window.addEventListener("resize", handleResize, { passive: true });
 

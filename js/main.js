@@ -15,6 +15,21 @@ const GALLERY_ITEMS = [
 
 const DEFAULT_SITE_CONTENT = Object.freeze({
   homepage: {
+    // Keep this starting copy in sync with the static bio in index.html.
+    bio: [
+      "Just Nieman is an Asheville-based DJ and producer moving between bass, and tech house. " +
+        "He’s been active in the local scene since 2017 and is also a co-founder of Pluto Events, " +
+        "a crew bringing underground sounds to new spaces around Asheville.",
+      "Nieman played his first set at a Halloween house party in 2017, repeating it the following year " +
+        "before the world paused. After a breakup in 2021, he dove deeper into music as a way to " +
+        "rebuild and re-discover himself, landing regular gigs at Asheville Beauty Academy from late " +
+        "2021 through 2022. By 2023 he launched Pluto Events with friends, creating a platform to push " +
+        "the local underground further.",
+      "His project is rooted in self-discovery and connection: music as a way to grow, connect with " +
+        "others, and turning nightlife into something more than escape. His releases like “Lives,” " +
+        "“My Music,” and “It’s Not That Deep” reflect that while spanning styles across genres.",
+      "Check below for links to the latest releases, and swing by SoundCloud for bootlegs and flips.",
+    ].join("\n\n"),
     events: [],
     releases: [
       {
@@ -826,10 +841,45 @@ function applyLinksPageAttribution(root = document) {
   });
 }
 
+function syncHomepageBioToggle() {
+  const content = document.getElementById("aboutContent");
+  const toggle = document.getElementById("aboutToggle");
+  if (!content || !toggle) return;
+  const expanded = toggle.getAttribute("aria-expanded") === "true";
+  toggle.hidden = !expanded && content.scrollHeight <= content.clientHeight + 1;
+}
+
+function initHomepageBio() {
+  const about = document.querySelector(".about-hero");
+  const content = document.getElementById("aboutContent");
+  const toggle = document.getElementById("aboutToggle");
+  if (!about || !content || !toggle) return;
+
+  toggle.addEventListener("click", () => {
+    const expanded = about.classList.toggle("expanded");
+    toggle.textContent = expanded ? "Show Less" : "Show More";
+    toggle.setAttribute("aria-expanded", String(expanded));
+    syncHomepageBioToggle();
+  });
+
+  syncHomepageBioToggle();
+  new ResizeObserver(syncHomepageBioToggle).observe(content);
+}
+
 function applyHomepageSnapshot(snapshot) {
   if (!snapshot || !snapshot.exists) return;
 
   const data = snapshot.data() || {};
+  const aboutContent = document.getElementById("aboutContent");
+  const bio = trimString(data.bio);
+  if (aboutContent && bio) {
+    const paragraphs = bio.replace(/\r\n?/g, "\n").split(/\n(?:[ \t]*\n)+/);
+    aboutContent.replaceChildren(
+      ...paragraphs.map((paragraph) => createElement("p", "", paragraph.trim()))
+    );
+    syncHomepageBioToggle();
+  }
+
   const releaseGrid = document.getElementById("releaseGrid");
   const eventGrid = document.getElementById("eventGrid");
 
@@ -859,7 +909,9 @@ function applyLinksSnapshot(snapshot) {
 
 async function initPublicFirestoreContent() {
   const hasHomepageTargets =
-    document.getElementById("eventGrid") || document.getElementById("releaseGrid");
+    document.getElementById("aboutContent") ||
+    document.getElementById("eventGrid") ||
+    document.getElementById("releaseGrid");
   const hasLinksTarget = document.getElementById("linksList");
 
   applyLinksPageAttribution();
@@ -918,6 +970,10 @@ function getAdminElements() {
     authStatus: document.getElementById("adminAuthStatus"),
     sessionMeta: document.getElementById("adminSessionMeta"),
     editors: document.getElementById("adminEditors"),
+    bioForm: document.getElementById("adminBioForm"),
+    bioField: document.getElementById("adminBio"),
+    bioSaveBtn: document.getElementById("saveBioBtn"),
+    bioStatus: document.getElementById("bioSaveStatus"),
   };
 }
 
@@ -1285,7 +1341,7 @@ function getUserLabel(user) {
   return user.email || user.displayName || user.uid;
 }
 
-async function loadAdminState(context) {
+async function loadAdminState(context, elements) {
   const defaults = cloneDefaults();
 
   const [homepageSnapshot, linksSnapshot] = await Promise.all([
@@ -1295,6 +1351,11 @@ async function loadAdminState(context) {
 
   const homepageData = homepageSnapshot.exists ? homepageSnapshot.data() || {} : {};
   const linksData = linksSnapshot.exists ? linksSnapshot.data() || {} : {};
+
+  if (elements.bioField) {
+    elements.bioField.value = trimString(homepageData.bio) || defaults.homepage.bio;
+    setStatusMessage(elements.bioStatus, "", "");
+  }
 
   context.state.events = Object.prototype.hasOwnProperty.call(
     homepageData,
@@ -1499,6 +1560,49 @@ function bindAdminListControls(kind, context) {
   });
 }
 
+function bindAdminBio(context, elements) {
+  const { bioForm, bioField, bioSaveBtn, bioStatus } = elements;
+  if (!bioForm || !bioField || !bioSaveBtn || !bioStatus) return;
+
+  bioField.addEventListener("input", () => setStatusMessage(bioStatus, "", ""));
+  bioForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!context.db || !context.isAuthorized || bioSaveBtn.disabled) return;
+
+    const bio = trimString(bioField.value);
+    if (!bio || bio.length > bioField.maxLength) {
+      setStatusMessage(
+        bioStatus,
+        "Enter a bio between 1 and 6,000 characters.",
+        "error"
+      );
+      return;
+    }
+
+    bioSaveBtn.disabled = true;
+    bioField.readOnly = true;
+    bioForm.setAttribute("aria-busy", "true");
+    setStatusMessage(bioStatus, "Saving…", "");
+
+    try {
+      await getHomepageDoc(context.db).set(
+        { bio, updatedAt: getServerTimestamp() },
+        { merge: true }
+      );
+      if (context.isAuthorized) setStatusMessage(bioStatus, "Bio saved.", "success");
+    } catch (error) {
+      console.error("Unable to save the homepage bio.", error);
+      if (context.isAuthorized) {
+        setStatusMessage(bioStatus, "Couldn’t save the bio. Try again.", "error");
+      }
+    } finally {
+      bioSaveBtn.disabled = false;
+      bioField.readOnly = false;
+      bioForm.removeAttribute("aria-busy");
+    }
+  });
+}
+
 async function handleAdminAuthState(user, context, elements) {
   if (!user) {
     context.isAuthorized = false;
@@ -1508,6 +1612,8 @@ async function handleAdminAuthState(user, context, elements) {
       links: [],
     };
     elements.editors.hidden = true;
+    if (elements.bioField) elements.bioField.value = "";
+    setStatusMessage(elements.bioStatus, "", "");
     elements.signInBtn.hidden = false;
     elements.signOutBtn.hidden = true;
     setStatusMessage(
@@ -1541,7 +1647,7 @@ async function handleAdminAuthState(user, context, elements) {
     }
 
     context.isAuthorized = true;
-    await loadAdminState(context);
+    await loadAdminState(context, elements);
     elements.editors.hidden = false;
     setStatusMessage(elements.authStatus, "Admin access confirmed.", "success");
   } catch (error) {
@@ -1575,6 +1681,7 @@ async function initAdminPage() {
   Object.keys(ADMIN_SECTION_CONFIG).forEach((kind) => {
     bindAdminListControls(kind, context);
   });
+  bindAdminBio(context, elements);
 
   const firebaseNamespace = await loadFirebaseSdk();
   if (
@@ -1658,23 +1765,7 @@ async function initAdminPage() {
   const cap = document.getElementById("g-cap");
   const thumbsWrap = document.getElementById("gallery-thumbs");
   const galleryMain = document.querySelector(".gallery-main");
-  const about = document.querySelector(".about-hero");
-  const toggle = document.getElementById("aboutToggle");
   let unmuteBtn;
-
-  let expanded = false;
-  function applyAbout() {
-    if (!about || !toggle) return;
-    about.classList.toggle("expanded", expanded);
-    toggle.textContent = expanded ? "Show Less" : "Show More";
-    toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
-  }
-  if (toggle) {
-    toggle.addEventListener("click", () => {
-      expanded = !expanded;
-      applyAbout();
-    });
-  }
 
   if (!mainA || !mainB || !cap || !thumbsWrap || !galleryMain) return;
 
@@ -1947,5 +2038,6 @@ document.addEventListener("click", (e) => {
   });
 })();
 
+initHomepageBio();
 void initPublicFirestoreContent();
 void initAdminPage();

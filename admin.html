@@ -53,7 +53,7 @@
           <p class="admin-kicker">Content studio</p>
           <h1 class="admin-title" id="admin-title">Keep the site current.</h1>
           <p class="admin-lede">
-            Update your link-in-bio, releases, and show dates from one place.
+            Update your homepage bio, links, releases, and show dates from one place.
           </p>
         </div>
         <div class="admin-session-panel">
@@ -83,6 +83,7 @@
           <a href="#admin-links-panel"><span>01</span> Links page</a>
           <a href="#admin-releases-panel"><span>02</span> Releases</a>
           <a href="#admin-events-panel"><span>03</span> Events</a>
+          <a href="#admin-bio-panel"><span>04</span> Homepage bio</a>
         </nav>
 
         <div class="admin-editor-stack">
@@ -184,6 +185,43 @@
                 aria-live="polite"
               ></p>
             </div>
+          </section>
+
+          <section
+            class="admin-panel"
+            id="admin-bio-panel"
+            aria-labelledby="admin-bio-heading"
+          >
+            <div class="admin-panel-head">
+              <div>
+                <p class="admin-section-number">04 · Homepage</p>
+                <h2 class="section-title" id="admin-bio-heading">Artist bio</h2>
+                <p class="admin-copy admin-copy-muted">
+                  Edit the bio visitors see at the top of the homepage.
+                </p>
+              </div>
+            </div>
+            <form id="adminBioForm">
+              <label class="admin-field" for="adminBio">
+                <span class="admin-field-label">Bio text</span>
+                <textarea
+                  id="adminBio"
+                  rows="10"
+                  maxlength="6000"
+                  aria-describedby="adminBioHelp"
+                  required
+                ></textarea>
+                <span class="admin-field-helper" id="adminBioHelp">
+                  Leave a blank line between paragraphs.
+                </span>
+              </label>
+              <div class="admin-actions">
+                <button class="btn pill" id="saveBioBtn" type="submit">
+                  Save bio
+                </button>
+                <p class="admin-inline-status" id="bioSaveStatus" role="status"></p>
+              </div>
+            </form>
           </section>
         </div>
       </section>

@@ -24,9 +24,19 @@
   will-change: transform;
 }
 
-#stickman:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.9);
-  outline-offset: 4px;
+#stickman:focus {
+  outline: none;
+}
+
+#stickman:focus-visible::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 12px;
+  border-bottom: 2px solid currentColor;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 .stickman-art {
@@ -43,18 +53,25 @@
   filter: drop-shadow(0 0 4px rgba(6, 182, 212, 0.45));
 }
 
+#stickman.is-diving .stickman-art {
+  color: #ffc0ed;
+}
+
 #stickman-hint {
-  position: absolute;
+  position: fixed;
   left: 50%;
-  bottom: 100%;
-  transform: translate(-50%, -8px);
+  top: calc(12px + env(safe-area-inset-top));
+  z-index: 10001;
+  transform: translate(-50%, -4px);
   padding: 6px 8px;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(10, 10, 14, 0.85);
   color: #f3f3f7;
+  font-family: system-ui, sans-serif;
   font-size: 11px;
   line-height: 1.3;
+  width: max-content;
   max-width: min(240px, 80vw);
   text-align: center;
   white-space: normal;
@@ -66,24 +83,28 @@
 
 #stickman-hint.is-visible {
   opacity: 1;
-  transform: translate(-50%, -12px);
+  transform: translateX(-50%);
 }
 
-#stickman-hint::after {
-  content: "";
+.stickman-encore {
   position: absolute;
   left: 50%;
-  top: 100%;
-  width: 10px;
-  height: 10px;
-  transform: translate(-50%, -4px) rotate(45deg);
-  background: rgba(10, 10, 14, 0.85);
-  border-right: 1px solid rgba(255, 255, 255, 0.12);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  bottom: 100%;
+  transform: translateX(-50%);
+  color: #fface7;
+  font-size: 12px;
+  text-shadow: 0 0 8px #e85abb, 0 1px 3px #000;
+  pointer-events: none;
 }
 
 @media (max-width: 600px) {
   #stickman {
     font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #stickman-hint {
+    transition: none;
   }
 }

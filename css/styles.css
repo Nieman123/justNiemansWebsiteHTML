@@ -267,6 +267,9 @@ a:hover {
 .about-hero .about-actions .btn {
   min-width: 132px;
 }
+.about-hero .about-actions .btn[hidden] {
+  display: none;
+}
 
 /* Gallery: 9:16 main with thumbs below */
 .hero-gallery {
