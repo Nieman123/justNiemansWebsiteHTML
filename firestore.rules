@@ -21,6 +21,14 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // The arcade service owns runs, scores, and leaderboard writes.
+    match /afterhoursRuns/{runId} {
+      allow read, write: if false;
+    }
+    match /afterhoursScores/{scoreId} {
+      allow read, write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

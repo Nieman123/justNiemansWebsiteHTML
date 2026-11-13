@@ -2038,6 +2038,456 @@ document.addEventListener("click", (e) => {
   });
 })();
 
+function initAfterhoursArcade() {
+  const game = window.AfterhoursEngine;
+  const deck = document.getElementById('afterhours');
+  const main = document.querySelector('main');
+  const footer = deck?.closest('footer');
+  if (!game || !deck || !main || !footer) return;
+  const { WIDTH, STEP_MS, BATCH_TICKS, LEFT, RIGHT, JUMP, DROP } = game;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const number = new Intl.NumberFormat();
+  const time = (ms) => `${Math.floor(ms / 60000)}:${(ms % 60000 / 1000).toFixed(2).padStart(5, '0')}`;
+
+  const hud = createElement('section', 'hunt-hud');
+  hud.dataset.stickmanUi = '';
+  hud.setAttribute('aria-label', 'Afterhours hunt');
+  hud.hidden = true;
+  hud.innerHTML = `
+    <div class="hunt-meter"><strong>GOLD HUNT</strong><span data-count></span><span data-time></span>
+      <button type="button" class="crate-button" data-exit>Exit</button></div>
+    <p class="hunt-callout" role="status" data-cue></p>
+    <div class="hunt-controls" role="group" aria-label="Hunt controls">
+      <div><button class="crate-button" type="button" data-input="${LEFT}" aria-label="Move left">←</button>
+      <button class="crate-button" type="button" data-input="${RIGHT}" aria-label="Move right">→</button></div>
+      <div><button class="crate-button" type="button" data-input="${DROP}" aria-label="Drop through ledge">Drop</button>
+      <button class="crate-button crate-primary" type="button" data-input="${JUMP}" aria-label="Jump or double jump">Jump</button></div>
+    </div>`;
+  document.body.append(hud);
+  const cue = hud.querySelector('[data-cue]');
+  const count = hud.querySelector('[data-count]');
+  const clock = hud.querySelector('[data-time]');
+  const exit = hud.querySelector('[data-exit]');
+
+  const world = createElement('div', 'hunt-world');
+  world.dataset.stickmanUi = '';
+  world.setAttribute('aria-hidden', 'true');
+  world.hidden = true;
+  const records = game.courses.home.records.map(() => createElement('div', 'hunt-record', '◎'));
+  const surfaceEdges = game.courses.home.ledges.slice(0, -1).map(() => createElement('div', 'hunt-surface-edge'));
+  const finish = createElement('div', 'hunt-finish', '⚑ FINISH');
+  const player = createElement('div', 'hunt-player');
+  world.append(...surfaceEdges, ...records, finish, player);
+  document.body.append(world);
+
+  const result = createElement('section', 'hunt-results');
+  result.dataset.stickmanUi = '';
+  result.setAttribute('aria-labelledby', 'hunt-result-title');
+  result.hidden = true;
+  result.innerHTML = `
+    <header><h2 id="hunt-result-title">Afterhours Gold Hunt</h2>
+      <button type="button" class="crate-button" data-close aria-label="Close result">×</button></header>
+    <p data-summary role="status"></p>
+    <form hidden><label for="huntInitials">Arcade initials</label><div class="crate-entry-row">
+      <input id="huntInitials" name="initials" maxlength="3" pattern="[A-Za-z0-9]{3}" autocomplete="off"
+        autocapitalize="characters" placeholder="AAA" required>
+      <button type="submit" class="crate-button crate-primary">Post score</button></div>
+      <button type="button" class="crate-button" data-google>Save with Google</button></form>
+    <p data-post-status role="status"></p>
+    <details><summary>High scores</summary><p data-board-status></p><ol data-board></ol></details>
+    <button type="button" class="crate-button" data-again>Back to deck</button>`;
+  document.body.append(result);
+  const form = result.querySelector('form');
+  const postStatus = result.querySelector('[data-post-status]');
+  const details = result.querySelector('details');
+
+  let run = null;
+  let generation = 0;
+  let frame = 0;
+  let nextTick = 0;
+  let previous = null;
+  let observer = null;
+  let surfaces = [];
+  let background = [];
+  let guestKey = '';
+  let runId = '';
+  let verified = false;
+  let starting = false;
+  let pending = Promise.resolve(null);
+  let actions = [];
+  let keys = new Map();
+  let touches = new Map();
+  let pulses = 0;
+  let courseLeft = 0;
+  let courseWidth = 0;
+  let cameraFrame = 0;
+  let cueUntil = 0;
+
+  async function request(endpoint, body, key = '') {
+    const response = await fetch('/api/afterhours/' + endpoint, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'Content-Type': 'application/json', ...(key && { Authorization: 'Guest ' + key }) } : {},
+      body: body ? JSON.stringify({ version: game.VERSION, ...body }) : undefined,
+      signal: AbortSignal.timeout(10000),
+    }).catch(() => null);
+    const reply = await response?.json().catch(() => null);
+    if (!response?.ok || !reply) throw new Error(reply?.message || 'Score service unavailable.');
+    return reply;
+  }
+
+  async function loadBoard() {
+    const status = result.querySelector('[data-board-status]');
+    const list = result.querySelector('[data-board]');
+    status.textContent = 'Loading scores…';
+    try {
+      const { entries } = await request('board');
+      list.replaceChildren(...entries.map(({ name, score, timeMs }) => {
+        const row = document.createElement('li');
+        row.append(createElement('span', '', name), createElement('strong', '', `${time(timeMs)} · ${number.format(score)} pts`));
+        return row;
+      }));
+      status.textContent = entries.length ? '' : 'No clears yet.';
+    } catch { status.textContent = 'High scores are unavailable.'; }
+  }
+
+  function announce(message, duration = 2200) {
+    cue.textContent = message;
+    cueUntil = performance.now() + duration;
+  }
+
+  function courseName(main) {
+    if (!main.classList.contains('links')) return 'home';
+    return main.querySelectorAll('#linksList .link-btn').length >= 4 ? 'links' : 'shortLinks';
+  }
+
+  function courseHosts(main, course) {
+    const select = (selector) => document.querySelector(selector);
+    if (course !== 'home') {
+      const cards = [...main.querySelectorAll('#linksList .link-btn')];
+      const lower = course === 'links'
+        ? [0, 1, 2, 3].map((slot) => cards[Math.round(slot * (cards.length - 1) / 3)])
+        : [...cards, select('.links-empty'), select('.jn-mark-foot'), select('.links-foot'),
+          select('.links-foot .tiny-link')].filter(Boolean).slice(0, 4);
+      return [select('.avatar'), select('.links-title'), select('.links-sub'), ...lower, deck];
+    }
+
+    const firstRelease = select('#releaseGrid .card');
+    const firstTop = firstRelease?.getBoundingClientRect().top;
+    const nextRow = [...document.querySelectorAll('#releaseGrid .card')].find((card) =>
+      card.getBoundingClientRect().top > firstTop + 64);
+    return [select('.logo-wordmark'), select('.about-hero'), select('.gallery-thumbs'),
+      select('#eventGrid .card') || select('#events-heading'), firstRelease || select('#releases-heading'),
+      nextRow || firstRelease?.querySelector('.card-art') || select('.contact-grid'), select('.contact-grid .jn-mark'), deck];
+  }
+
+  function projectX(x) { return courseLeft + x / WIDTH * courseWidth; }
+
+  function projectY(y) {
+    const index = surfaces.findIndex(({ ledge }) => y <= ledge.y);
+    const after = surfaces[index < 0 ? surfaces.length - 1 : index];
+    if (index <= 0) return after.top + (y - after.ledge.y) * after.slope;
+    const before = surfaces[index - 1];
+    const span = after.ledge.y - before.ledge.y;
+    const t = (y - before.ledge.y) / span;
+    const blend = t * t * (3 - 2 * t);
+    // Match the position and slope on both sides of each element's top edge.
+    return before.top + (after.top - before.top) * blend +
+      span * t * (1 - t) * ((1 - t) * before.slope - t * after.slope);
+  }
+
+  function position(node, x, y) {
+    node.style.translate = `${projectX(x)}px ${projectY(y)}px`;
+  }
+
+  function measure() {
+    if (!run) return false;
+    const { ledges, records: locations } = game.courses[run.course];
+    const hosts = courseHosts(main, run.course);
+    if (hosts.length !== ledges.length - 1 || hosts.some((host) => !host)) return false;
+    const scrollTop = scrollY;
+    const mainRect = main.getBoundingClientRect();
+    const next = hosts.map((host, index) => ({ host, ledge: ledges[index], top: host.getBoundingClientRect().top + scrollTop }));
+    if (next.some((surface, index) => index && surface.top <= next[index - 1].top)) return false;
+    const bottom = deck.getBoundingClientRect().bottom + scrollTop + 36;
+    next.push({ ledge: ledges.at(-1), top: bottom });
+    const gaps = next.slice(1).map((surface, index) =>
+      (surface.top - next[index].top) / (surface.ledge.y - next[index].ledge.y));
+    next.forEach((surface, index) => { surface.slope = Math.min(1, gaps[index - 1] ?? 1, gaps[index] ?? 1); });
+    for (const surface of surfaces) {
+      if (surface.host && !hosts.includes(surface.host)) surface.host.classList.remove('hunt-surface');
+    }
+    surfaces = next;
+    courseLeft = mainRect.left;
+    courseWidth = mainRect.width;
+    hosts.forEach((host, index) => {
+      host.classList.add('hunt-surface');
+      const surface = surfaces[index];
+      surfaceEdges[index].style.translate = `${projectX(surface.ledge.x)}px ${surface.top}px`;
+      surfaceEdges[index].style.width = `${courseWidth * surface.ledge.width / WIDTH}px`;
+    });
+    world.style.height = `${bottom + 96}px`;
+    locations.forEach((record, i) => {
+      records[i].style.translate = `${projectX(record.x)}px ${surfaces[record.surface].top - 19}px`;
+    });
+    position(finish, game.finish.x, game.finish.y);
+    return true;
+  }
+
+  function followPlayer(footY, now) {
+    const elapsed = Math.min(50, now - cameraFrame);
+    cameraFrame = now;
+    const viewportY = footY - scrollY;
+    const top = Math.max(125, innerHeight * 0.36);
+    const bottom = Math.max(top + 35, innerHeight * 0.66);
+    const anchor = Math.max(top, Math.min(bottom, viewportY));
+    const distance = viewportY - anchor;
+    if (Math.abs(distance) < 1) return;
+    const correction = reduce.matches ? distance : distance * (1 - Math.exp(-elapsed / 68));
+    const target = Math.round(Math.max(0, scrollY + correction));
+    if (target !== scrollY) window.scrollTo({ top: target, behavior: 'instant' });
+  }
+
+  function render(now) {
+    const fraction = Math.max(0, Math.min(1, 1 - (nextTick - now) / STEP_MS));
+    const x = previous.x + (run.x - previous.x) * fraction;
+    const y = previous.y + (run.y - previous.y) * fraction;
+    position(player, x, y);
+    followPlayer(projectY(y), now);
+    const stride = !reduce.matches && run.grounded && Math.abs(run.vx) > 1 && run.tick % 12 < 6;
+    player.textContent = !run.grounded ? ' o\n/|\\\n/ >' : stride ? ' o\n<|\\\n/ >' : ' o\n/|\\\n/ \\';
+    count.textContent = `${run.count}/${records.length} gold`;
+    clock.textContent = time(run.tick * STEP_MS);
+    if (cueUntil && now > cueUntil) { cue.textContent = ''; cueUntil = 0; }
+  }
+
+  function releaseInputs() {
+    keys.clear();
+    touches.clear();
+    pulses = 0;
+    hud.querySelectorAll('.is-held').forEach((button) => button.classList.remove('is-held'));
+  }
+
+  function restorePage() {
+    cancelAnimationFrame(frame);
+    observer?.disconnect();
+    for (const surface of surfaces) surface.host?.classList.remove('hunt-surface');
+    surfaces = [];
+    releaseInputs();
+    background.forEach((element) => { element.inert = false; });
+    background = [];
+    hud.hidden = world.hidden = true;
+    document.documentElement.classList.remove('crate-running');
+    document.dispatchEvent(new Event('afterhours:close'));
+  }
+
+  function showResult(message, canPost = false) {
+    result.querySelector('[data-summary]').textContent = message;
+    form.hidden = !canPost;
+    postStatus.textContent = '';
+    result.hidden = false;
+    result.querySelector('[data-close]').focus({ preventScroll: true });
+    if (details.open) void loadBoard();
+  }
+
+  function closeResult() {
+    generation += 1;
+    result.hidden = true;
+  }
+
+  function cancel() {
+    if (!run && !starting) return;
+    generation += 1;
+    starting = false;
+    run = null;
+    restorePage();
+    deck.focus({ preventScroll: true });
+  }
+
+  function checkpoint() {
+    const id = generation;
+    const body = { runId, batch: Math.floor((run.tick - 1) / BATCH_TICKS), through: run.tick, actions };
+    actions = [];
+    pending = pending.then(() => {
+      if (generation !== id || !verified) return null;
+      return request('checkpoint', body, guestKey);
+    }).catch(() => {
+      if (generation === id) {
+        verified = false;
+        announce('Score connection lost. You can still finish.');
+      }
+      return null;
+    });
+  }
+
+  async function end() {
+    const id = generation;
+    const local = game.result(run);
+    const won = run.result === 'won';
+    if (won && verified) announce('Checking your time…', 11000);
+    const confirmation = won && verified ? await pending : null;
+    if (generation !== id) return;
+    run = null;
+    restorePage();
+    if (!won) { showResult(`Time’s up. ${local.count}/${records.length} gold found.`); return; }
+    const clear = confirmation?.result === 'won';
+    const stats = clear ? confirmation : local;
+    showResult(`${stats.count}/${records.length} gold · ${time(stats.timeMs)} · ${number.format(stats.score)} pts` +
+      (clear ? '' : ' · Practice clear'), clear);
+  }
+
+  function animate(now) {
+    let steps = 0;
+    while (now >= nextTick && steps++ < 12 && run.result === 'playing') {
+      const held = [...keys.values(), ...touches.values()].reduce((mask, bit) => mask | bit, pulses);
+      pulses = 0;
+      if (verified && held !== run.held) actions.push((run.tick + 1) * 16 + held);
+      previous = { x: run.x, y: run.y };
+      const before = run.collected;
+      game.step(run, held);
+      if (run.collected !== before) {
+        records.forEach((node, i) => node.classList.toggle('is-collected', Boolean(run.collected & (1 << i))));
+        const all = run.count === records.length;
+        finish.classList.toggle('is-ready', all);
+        announce(all ? 'All gold found! Get to the finish below.' : `+1,000 · ${run.count}/${records.length} gold`);
+      }
+      if (verified && (run.tick % BATCH_TICKS === 0 || run.result !== 'playing')) checkpoint();
+      nextTick += STEP_MS;
+    }
+    render(now);
+    if (run.result === 'playing') frame = requestAnimationFrame(animate);
+    else void end();
+  }
+
+  async function start() {
+    if (run || starting) return;
+    const id = ++generation;
+    starting = true;
+    result.hidden = true;
+    hud.hidden = false;
+    count.textContent = `0/${records.length} gold`;
+    clock.textContent = '0:00.00';
+    announce('Get ready…', 10000);
+    const deckTop = deck.getBoundingClientRect().top;
+    document.documentElement.classList.add('crate-running');
+    window.scrollBy({ top: deck.getBoundingClientRect().top - deckTop, behavior: 'instant' });
+    document.dispatchEvent(new Event('afterhours:open'));
+    try { guestKey ||= sessionStorage.getItem('afterhoursGuest') || ''; } catch { /* Optional storage. */ }
+    const course = courseName(main);
+    const info = await request('start', { course }, guestKey).catch(() => null);
+    if (generation !== id) return;
+    if (info) {
+      guestKey = info.guestKey;
+      try { sessionStorage.setItem('afterhoursGuest', guestKey); } catch { /* Optional storage. */ }
+    }
+    starting = false;
+    verified = Boolean(info);
+    runId = info?.runId || '';
+    actions = [];
+    pending = Promise.resolve(null);
+    run = game.createRun(course);
+    previous = { x: run.x, y: run.y };
+    records.forEach((node) => node.classList.remove('is-collected'));
+    finish.classList.remove('is-ready');
+    world.hidden = false;
+    background = [...document.body.children].filter((element) =>
+      element instanceof HTMLElement && !element.inert && ![hud, world, result].includes(element) && element.tagName !== 'SCRIPT');
+    background.forEach((element) => { element.inert = true; });
+    if (!measure()) {
+      run = null;
+      restorePage();
+      showResult('The course needs more page content. Refresh and try again.');
+      return;
+    }
+    observer = new ResizeObserver(measure);
+    observer.observe(main);
+    if (!main.contains(footer)) observer.observe(footer);
+    if (main.previousElementSibling?.matches('.hero')) observer.observe(main.previousElementSibling);
+    announce(`${verified ? '' : 'Practice · '}Climb to find all ${records.length} gold records, then return to the footer.`, 2500);
+    cameraFrame = performance.now();
+    nextTick = cameraFrame + STEP_MS;
+    frame = requestAnimationFrame(animate);
+  }
+
+  async function post(useGoogle) {
+    const id = generation;
+    const buttons = form.querySelectorAll('button');
+    buttons.forEach((button) => { button.disabled = true; });
+    postStatus.textContent = 'Posting score…';
+    try {
+      let googleToken = '';
+      if (useGoogle) {
+        const firebase = await loadFirebaseSdk();
+        if (!firebase?.auth) throw new Error('Google is unavailable. You can post with initials.');
+        const auth = firebase.auth();
+        const current = auth.currentUser;
+        const user = current?.providerData?.some(({ providerId }) => providerId === 'google.com') ? current :
+          (await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider())).user;
+        googleToken = await user.getIdToken();
+      }
+      if (generation !== id) return;
+      const posted = await request('publish', { runId, initials: useGoogle ? '' : form.elements.initials.value.toUpperCase(), googleToken }, guestKey);
+      if (generation !== id) return;
+      postStatus.textContent = posted.personalBest ? `Posted as ${posted.name}. New best!` : `Your previous best still stands, ${posted.name}.`;
+      form.hidden = true;
+      if (!details.open) details.open = true;
+      else void loadBoard();
+    } catch (error) {
+      if (generation === id) postStatus.textContent = error.code?.startsWith('auth/') ?
+        'Google sign-in did not finish. Try initials instead.' : error.message;
+    } finally { buttons.forEach((button) => { button.disabled = false; }); }
+  }
+
+  const keyboard = { ArrowLeft: LEFT, a: LEFT, ArrowRight: RIGHT, d: RIGHT,
+    ' ': JUMP, ArrowUp: JUMP, w: JUMP, ArrowDown: DROP, s: DROP };
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && (run || starting)) { event.preventDefault(); cancel(); return; }
+    if (event.key === 'Escape' && !result.hidden) { event.preventDefault(); closeResult(); return; }
+    if (run?.result !== 'playing' || event.metaKey || event.ctrlKey || event.altKey) return;
+    const bit = keyboard[event.key] || keyboard[event.key.toLowerCase()];
+    if (!bit || (event.key === ' ' && event.target instanceof HTMLButtonElement)) return;
+    event.preventDefault();
+    if (!event.repeat) { keys.set(event.code, bit); pulses |= bit; }
+  });
+  document.addEventListener('keyup', (event) => keys.delete(event.code));
+  hud.querySelectorAll('[data-input]').forEach((button) => {
+    const bit = Number(button.dataset.input);
+    button.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || run?.result !== 'playing') return;
+      event.preventDefault();
+      button.setPointerCapture(event.pointerId);
+      touches.set(event.pointerId, bit);
+      pulses |= bit;
+      button.classList.add('is-held');
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      button.addEventListener(type, (event) => {
+        touches.delete(event.pointerId);
+        if (![...touches.values()].includes(bit)) button.classList.remove('is-held');
+      });
+    }
+    button.addEventListener('click', (event) => { if (event.detail === 0 && run?.result === 'playing') pulses |= bit; });
+  });
+  window.addEventListener('blur', releaseInputs);
+  window.addEventListener('resize', measure, { passive: true });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
+  document.addEventListener('afterhours:bump', start);
+  deck.addEventListener('click', () => {
+    if (run || starting) return;
+    closeResult();
+    deck.scrollIntoView({ block: 'center', behavior: 'instant' });
+    document.dispatchEvent(new Event('afterhours:approach'));
+  });
+  exit.addEventListener('click', cancel);
+  result.querySelector('[data-close]').addEventListener('click', closeResult);
+  result.querySelector('[data-again]').addEventListener('click', () => deck.click());
+  details.addEventListener('toggle', () => { if (details.open) void loadBoard(); });
+  form.addEventListener('submit', (event) => { event.preventDefault(); void post(false); });
+  form.querySelector('[data-google]').addEventListener('click', () => void post(true));
+  deck.hidden = false;
+}
+
+
+initAfterhoursArcade();
 initHomepageBio();
 void initPublicFirestoreContent();
 void initAdminPage();

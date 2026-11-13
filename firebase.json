@@ -5,6 +5,13 @@
   "storage": {
     "rules": "storage.rules"
   },
+  "functions": {
+    "source": "functions",
+    "predeploy": ["node tools/stage-afterhours.cjs"]
+  },
+  "emulators": {
+    "auth": { "port": 9099 }
+  },
   "hosting": {
     "public": ".",
     "cleanUrls": true,
@@ -15,12 +22,19 @@
       "**/.*",
       "**/node_modules/**",
       "**/.github/**",
+      "functions/**",
       "tools/**",
       "README.md",
       "PRODUCT.md",
       "DESIGN.md",
       "package.json",
       "package-lock.json"
+    ],
+    "rewrites": [
+      {
+        "source": "/api/afterhours/**",
+        "function": { "functionId": "afterhoursArcade", "region": "us-central1" }
+      }
     ],
     "headers": [
       { "source": "/assets/**", "headers": [ { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" } ] },

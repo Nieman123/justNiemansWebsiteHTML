@@ -21,7 +21,7 @@
     />
     <link rel="preconnect" href="https://www.googletagmanager.com" />
     <link rel="stylesheet" href="css/styles.css" />
-    <link rel="stylesheet" href="css/stickman.css" />
+    <link rel="stylesheet" href="css/stickman.css?v=gold-6" />
     <!-- Google Analytics (production host only) -->
     <script>
       (() => {
@@ -200,26 +200,37 @@
         </a>
       </nav>
 
-      <a href="/" class="jn-mark-link">
-        <img
-          class="jn-mark-foot"
-          src="optimized/just-nieman-logo-inverted-optimized.png"
-          alt="JN mark"
-          width="60"
-          height="60"
-          loading="lazy"
-          decoding="async"
-        />
-      </a>
-      <p class="links-foot">
-        For business inquiries, please contact:<br />
-        <a href="mailto:contact@niemans.website" class="tiny-link"
-          >contact@niemans.website</a
-        >
-      </p>
+      <footer class="links-footer">
+        <a href="/" class="jn-mark-link">
+          <img
+            class="jn-mark-foot"
+            src="optimized/just-nieman-logo-inverted-optimized.png"
+            alt="JN mark"
+            width="60"
+            height="60"
+            loading="lazy"
+            decoding="async"
+          />
+        </a>
+        <p class="links-foot">
+          For business inquiries, please contact:<br />
+          <a href="mailto:contact@niemans.website" class="tiny-link"
+            >contact@niemans.website</a
+          >
+        </p>
+        <div class="crate-entry-point">
+          <button class="afterhours-launch" id="afterhours" type="button" aria-label="Approach the Afterhours Gold Hunt deck" data-stickman-ui hidden>
+            <span class="afterhours-deck" aria-hidden="true">.---------------------.
+|  ((o))  |||  ((o))  |
+|  .__.   <span>[&gt;]</span>   .__.  |
+'----- AFTERHOURS ----'</span>
+          </button>
+        </div>
+      </footer>
     </main>
     <script src="js/background.js" defer></script>
-    <script src="js/main.js" defer></script>
-    <script src="js/stickman.js" defer></script>
+    <script src="js/afterhours-engine.js?v=6" defer></script>
+    <script src="js/main.js?v=gold-6" defer></script>
+    <script src="js/stickman.js?v=gold-6" defer></script>
   </body>
 </html>

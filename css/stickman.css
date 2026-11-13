@@ -108,3 +108,338 @@
     transition: none;
   }
 }
+
+/* Touch controls share the viewport, never the game world. */
+.stickman-hud {
+  --game-control-size: clamp(54px, 16vw, 68px);
+  --game-control-gap: clamp(6px, 2vw, 10px);
+  --game-control-left: max(12px, calc(env(safe-area-inset-left, 0px) + 8px));
+  --game-control-right: max(12px, calc(env(safe-area-inset-right, 0px) + 8px));
+  --game-control-bottom: max(14px, calc(env(safe-area-inset-bottom, 0px) + 8px));
+}
+
+.stickman-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 10002;
+  pointer-events: none;
+}
+
+.stickman-hud[hidden] {
+  display: none;
+}
+
+.stickman-hud-pad,
+.stickman-hud-actions {
+  position: absolute;
+  bottom: var(--game-control-bottom);
+  display: flex;
+  gap: var(--game-control-gap);
+}
+
+.stickman-hud-pad {
+  left: var(--game-control-left);
+}
+
+.stickman-hud-actions {
+  right: var(--game-control-right);
+}
+
+.stickman-hud-btn {
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+
+.stickman-hud-btn {
+  display: grid;
+  place-items: center;
+  inline-size: var(--game-control-size);
+  block-size: var(--game-control-size);
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid #c690b9;
+  border-radius: 16px;
+  background: #28182aee;
+  color: #fff;
+  box-shadow: 0 4px 12px #0008;
+  font: 750 0.87rem system-ui, sans-serif;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.stickman-hud-btn:focus-visible {
+  outline: 2px solid #9ff4ff;
+  outline-offset: 3px;
+}
+
+.stickman-hud-primary {
+  border-color: #ffddf5;
+  background: #ffd1f0;
+  color: #241428;
+}
+
+.stickman-hud-btn:active,
+.stickman-hud-btn.is-held,
+.stickman-hud-btn.is-direction {
+  background: #9ff4ff;
+  border-color: #d3fbff;
+  color: #16212b;
+}
+
+.stickman-hud-exit {
+  position: absolute;
+  top: max(12px, calc(env(safe-area-inset-top, 0px) + 8px));
+  right: var(--game-control-right);
+  inline-size: 52px;
+  block-size: 44px;
+  border-radius: 12px;
+  font-size: 0.75rem;
+}
+
+.stickman-hud-tip {
+  position: absolute;
+  inset-inline: 12px;
+  bottom: calc(var(--game-control-bottom) + var(--game-control-size) + 10px);
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 0 auto;
+  padding: 6px 9px;
+  border-radius: 8px;
+  color: #f3f3f7;
+  background: #1a101ce8;
+  font: 600 0.72rem system-ui, sans-serif;
+  text-align: center;
+  opacity: 0;
+}
+
+.stickman-hud-tip.is-visible {
+  opacity: 1;
+}
+
+/* Afterhours plays over the page itself. The course art never takes input. */
+.afterhours-launch {
+  display: inline-block;
+  padding: 10px;
+  border: 0;
+  border-radius: 6px;
+  color: #f7c7eb;
+  background: #1d1320;
+  font: 650 13px / 1.25 ui-monospace, Consolas, monospace;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.afterhours-launch[hidden] {
+  display: none;
+}
+
+.afterhours-deck {
+  display: block;
+  white-space: pre;
+}
+
+.afterhours-deck span {
+  color: #9ff4ff;
+}
+
+.afterhours-launch:hover {
+  color: #fff2fb;
+  text-shadow: 0 0 10px #ff7dc7;
+}
+
+.afterhours-shortcut {
+  position: fixed;
+  top: calc(72px + env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 9998;
+}
+
+.crate-entry-point {
+  margin: 1.1rem auto 0;
+  text-align: center;
+}
+
+.crate-entry-row { display: flex; align-items: center; gap: 8px; }
+.crate-button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border: 1px solid #aa77a2;
+  border-radius: 10px;
+  background: #342239;
+  color: #fff1fa;
+  font: 750 0.85rem system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.crate-button:hover {
+  background: #503451;
+}
+
+.crate-primary {
+  background: #f8c8eb;
+  color: #221329;
+}
+
+.crate-primary:hover {
+  background: #ffe1f6;
+}
+
+.crate-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.afterhours-launch:focus-visible { outline: 2px solid #9ff4ff; outline-offset: 3px; }
+/* The hunt's geometry overlays the document. Its controls never join the course. */
+.hunt-world[hidden], .hunt-hud[hidden], .hunt-results[hidden], .hunt-results form[hidden] { display: none; }
+.crate-running { overflow: hidden; scroll-behavior: auto; overflow-anchor: none; scrollbar-gutter: stable; }
+.crate-running body::after { content: ''; display: block; height: 55dvh; }
+.crate-running #stickman, .crate-running #stickman-hint { visibility: hidden; }
+.hunt-world { position: absolute; inset: 0 0 auto; z-index: 10001; pointer-events: none; overflow: clip; }
+.hunt-world > * { position: absolute; top: 0; left: 0; }
+/* Highlight the existing surface without adding any geometry to the document. */
+.hunt-surface {
+  outline: 1px solid #f9b0e7a0;
+  outline-offset: 0;
+}
+.hunt-surface-edge {
+  height: 2px;
+  border-radius: 999px;
+  background: #ffdc8a;
+  opacity: 0.9;
+}
+.crate-running .hero { padding-top: max(126px, calc(113px + env(safe-area-inset-top))); }
+.crate-running .links { padding-top: max(126px, calc(113px + env(safe-area-inset-top))); }
+.hunt-record {
+  display: grid;
+  width: clamp(27px, 5.5vw, 38px);
+  aspect-ratio: 1;
+  place-items: center;
+  border: 2px solid #ffe697;
+  border-radius: 50%;
+  background: #342314;
+  color: #ffe697;
+  box-shadow: 0 0 0 3px #130f1b, 0 0 18px #ffd97199;
+  font: 750 21px ui-monospace, monospace;
+  transform: translate(-50%, -50%);
+}
+.hunt-record.is-collected { opacity: 0; }
+.hunt-player {
+  z-index: 1;
+  color: #fff6fd;
+  font: 850 14px / 1 ui-monospace, monospace;
+  white-space: pre;
+  text-shadow: 0 0 4px #000, 0 0 10px #000, 0 0 15px #f788de;
+  transform: translate(-50%, -100%);
+}
+.hunt-finish {
+  padding: 8px;
+  border: 2px dashed #d7a5c9;
+  border-radius: 7px;
+  background: #26182c;
+  color: #f1d2e7;
+  font: 800 12px system-ui, sans-serif;
+  white-space: nowrap;
+  transform: translate(-50%, -100%);
+}
+.hunt-finish.is-ready { border-color: #ffdb77; color: #ffdb77; box-shadow: 0 0 16px #ffdb7777; }
+.hunt-hud { position: fixed; inset: 0; z-index: 10003; pointer-events: none; }
+.hunt-meter {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top));
+  left: 50%;
+  display: flex;
+  width: min(520px, calc(100% - 24px));
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px 5px 12px;
+  border: 1px solid #986087;
+  border-radius: 13px;
+  background: #17101cef;
+  color: #ffe9f9;
+  font: 750 clamp(0.73rem, 2.5vw, 0.92rem) system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+}
+.hunt-meter strong { color: #ffe698; }
+.hunt-meter button, .hunt-controls button { pointer-events: auto; }
+.hunt-callout {
+  position: absolute;
+  top: max(76px, calc(68px + env(safe-area-inset-top)));
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 36px);
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #1b1120ee;
+  color: #ffe698;
+  font: 750 0.8rem system-ui, sans-serif;
+  text-align: center;
+  transform: translateX(-50%);
+}
+.hunt-callout:empty { display: none; }
+.hunt-controls {
+  position: absolute;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: max(12px, env(safe-area-inset-left));
+  display: flex;
+  justify-content: space-between;
+}
+.hunt-controls > div { display: flex; gap: 6px; }
+.hunt-controls .crate-button {
+  width: clamp(47px, 15vw, 68px);
+  height: clamp(48px, 15vw, 65px);
+  padding: 0;
+  touch-action: none;
+  user-select: none;
+  box-shadow: 0 4px 0 #120b16;
+}
+.hunt-controls .crate-button.is-held { background: #9ff4ff; color: #221329; }
+.hunt-results {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 10004;
+  width: min(410px, calc(100vw - 24px));
+  max-height: calc(100dvh - 36px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid #94678e;
+  border-radius: 14px;
+  background: #1b1422;
+  color: #fff1fa;
+  box-shadow: 0 8px 34px #08050cbb;
+}
+.hunt-results header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hunt-results h2 { margin: 0; font-size: 1.24rem; }
+.hunt-results form { display: grid; justify-items: start; gap: 7px; }
+.hunt-results label { font-weight: 750; }
+.hunt-results input {
+  width: 6ch;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid #aa77a2;
+  border-radius: 8px;
+  background: #100d17;
+  color: #9ff4ff;
+  font: 800 1rem ui-monospace, monospace;
+  text-transform: uppercase;
+}
+.hunt-results details { margin: 12px 0; }
+.hunt-results summary { cursor: pointer; }
+.hunt-results li strong { float: right; color: #ffdb8c; }
+.hunt-hud :focus-visible, .hunt-results :focus-visible { outline: 2px solid #9ff4ff; outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .hunt-record { transition: opacity 140ms ease-out, scale 140ms ease-out; }
+  .hunt-record.is-collected { scale: 1.45; }
+  .hunt-results { animation: hunt-reveal 160ms ease-out; }
+  @keyframes hunt-reveal { from { opacity: 0; translate: 0 8px; } }
+}

@@ -24,3 +24,7 @@ build/
  
 # Pipeline builds this
 optimized/
+functions/afterhours-engine.js
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
