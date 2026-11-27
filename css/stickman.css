@@ -28,6 +28,21 @@
   outline: none;
 }
 
+/* When the stickman overlaps a link or button, clicks go to the page, not him. */
+#stickman.is-passthrough {
+  pointer-events: none;
+}
+
+#stickman.is-passthrough:not(.is-controlled) {
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #stickman {
+    transition: opacity 0.2s ease;
+  }
+}
+
 #stickman:focus-visible::after {
   content: "";
   position: absolute;
@@ -39,10 +54,19 @@
   pointer-events: none;
 }
 
+/* Procedural SVG stick figure (see JustNiemanStickFigure in js/stickman.js). */
+.stick-figure {
+  display: block;
+  width: 1.9em;
+  height: 3.33em;
+  overflow: visible;
+}
+
 .stickman-art {
   margin: 0;
   display: block;
-  transform-origin: center;
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.75));
 }
 
 #stickman.is-flipped .stickman-art {
@@ -50,7 +74,9 @@
 }
 
 #stickman.is-controlled .stickman-art {
-  filter: drop-shadow(0 0 4px rgba(6, 182, 212, 0.45));
+  filter:
+    drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.75))
+    drop-shadow(0 0 4px rgba(6, 182, 212, 0.55));
 }
 
 #stickman.is-diving .stickman-art {
@@ -337,6 +363,9 @@
   text-shadow: 0 0 4px #000, 0 0 10px #000, 0 0 15px #f788de;
   transform: translate(-50%, -100%);
 }
+.hunt-figure {
+  filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 6px #f788de);
+}
 .hunt-finish {
   padding: 8px;
   border: 2px dashed #d7a5c9;
@@ -437,9 +466,55 @@
 .hunt-results summary { cursor: pointer; }
 .hunt-results li strong { float: right; color: #ffdb8c; }
 .hunt-hud :focus-visible, .hunt-results :focus-visible { outline: 2px solid #9ff4ff; outline-offset: 3px; }
+.hunt-best {
+  color: #c9a8ff;
+  font-size: 0.85em;
+}
+.hunt-best:empty { display: none; }
+.hunt-meter [data-time].is-low { color: #ff8fb1; }
+.hunt-best-line {
+  margin: 0 0 10px;
+  color: #c9a8ff;
+  font-weight: 750;
+}
+.hunt-best-line:empty { display: none; }
+.hunt-pop {
+  z-index: 2;
+  color: #ffe698;
+  font: 850 14px ui-monospace, monospace;
+  text-shadow: 0 0 6px #000, 0 0 12px #ff7dc7;
+  white-space: nowrap;
+  transform: translate(-50%, -150%);
+}
+/* Each gold record reads as a little spinning disc: label, grooves, and a sheen. */
+.hunt-record {
+  background:
+    radial-gradient(circle, #ffe697 0 14%, #1d140b 15% 20%, transparent 21%),
+    repeating-radial-gradient(circle, transparent 0 3px, #00000033 3px 4px),
+    conic-gradient(#3a2816, #7a5527 10%, #3a2816 22%, #3a2816 50%, #7a5527 60%, #3a2816 72%);
+  color: transparent;
+}
+/* Keyboard players on a desktop don't need the on-screen pad. */
+@media (hover: hover) and (pointer: fine) {
+  .hunt-controls { display: none; }
+}
+@media (any-pointer: coarse) {
+  .hunt-controls { display: flex; }
+}
+@media (max-width: 420px) {
+  .hunt-best { display: none; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .hunt-record { transition: opacity 140ms ease-out, scale 140ms ease-out; }
+  .hunt-record { transition: opacity 140ms ease-out, scale 140ms ease-out; animation: hunt-spin 2.4s linear infinite; }
   .hunt-record.is-collected { scale: 1.45; }
   .hunt-results { animation: hunt-reveal 160ms ease-out; }
+  .hunt-pop { animation: hunt-pop 700ms ease-out forwards; }
+  .hunt-meter [data-time].is-low { animation: hunt-blink 1s steps(2, jump-none) infinite; }
   @keyframes hunt-reveal { from { opacity: 0; translate: 0 8px; } }
+  @keyframes hunt-spin { to { rotate: 360deg; } }
+  @keyframes hunt-pop {
+    from { opacity: 1; margin-top: 0; }
+    to { opacity: 0; margin-top: -28px; }
+  }
+  @keyframes hunt-blink { 50% { opacity: 0.55; } }
 }

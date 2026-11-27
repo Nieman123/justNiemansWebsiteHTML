@@ -490,7 +490,7 @@ a:hover {
   aspect-ratio: 16 / 9;
   object-fit: cover;
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.5);
   margin-bottom: 14px;
   background: #09090d;
 }
@@ -693,13 +693,15 @@ a:hover {
   justify-items: center;
 }
 .link-btn {
-  display: flex;
-  flex-direction: row;
+  --link-thumb: 72px;
+  --link-inset: 12px;
+  display: grid;
+  grid-template-columns: var(--link-thumb) minmax(0, 1fr) var(--link-thumb);
   align-items: center;
-  justify-content: center;
-  gap: 18px;
-  padding: 20px 24px;
+  column-gap: 16px;
+  padding: var(--link-inset);
   width: min(100%, 520px);
+  min-height: calc(var(--link-thumb) + var(--link-inset) * 2);
   margin-inline: auto;
   color: #fff;
   background: rgba(255, 255, 255, 0.1);
@@ -715,23 +717,36 @@ a:hover {
 .link-btn:hover {
   background: rgba(255, 255, 255, 0.18);
 }
-.link-ic {
-  width: 88px;
-  height: 88px;
-  object-fit: cover;
-  border-radius: 12px;
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.18);
-  flex-shrink: 0;
+/* Leading thumbnail: static markup wraps it in <picture>, admin-rendered links use a bare <img>. */
+.link-btn > picture {
+  display: block;
+  grid-column: 1;
+  width: var(--link-thumb);
+  height: var(--link-thumb);
 }
+.link-ic {
+  grid-column: 1;
+  display: block;
+  box-sizing: border-box;
+  width: var(--link-thumb);
+  height: var(--link-thumb);
+  object-fit: cover;
+  border-radius: 18px;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.18);
+}
+/* Transparent logos sit on a consistent tile instead of bleeding to the edges. */
 .link-icon {
-  width: 64px;
-  height: 64px;
+  object-fit: contain;
+  padding: 14px;
+  background: #efeaf7;
+  border: 1px solid rgba(255, 255, 255, 0.5);
 }
 .link-btn span {
   display: block;
-  flex: 1;
+  grid-column: 2;
   line-height: 1.15;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 .links-empty {
   margin: 8px auto 0;
@@ -1253,17 +1268,17 @@ a:hover {
     grid-template-columns: 1fr;
   }
   .link-btn {
-    padding: 16px 18px;
-    font-size: 18px;
+    --link-thumb: 56px;
+    --link-inset: 10px;
+    column-gap: 10px;
+    font-size: 16px;
+    letter-spacing: 0.6px;
   }
   .link-ic {
-    width: 72px;
-    height: 72px;
+    border-radius: 14px;
   }
   .link-icon {
-    width: 56px;
-    height: 56px;
-    border-radius: 10px;
+    padding: 11px;
   }
   .dock-toggle {
     position: fixed;

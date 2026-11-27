@@ -2044,8 +2044,12 @@ function initAfterhoursArcade() {
   const main = document.querySelector('main');
   const footer = deck?.closest('footer');
   if (!game || !deck || !main || !footer) return;
-  const { WIDTH, STEP_MS, BATCH_TICKS, LEFT, RIGHT, JUMP, DROP } = game;
+  const { WIDTH, STEP_MS, BATCH_TICKS, MAX_TICKS, LEFT, RIGHT, JUMP, DROP } = game;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const finePointer = matchMedia('(hover: hover) and (pointer: fine)');
+  const LOW_TIME_MS = 20000;
+  // A ranked run is checked against wall-clock time, so a long pause turns it into practice.
+  const MAX_RANKED_PAUSE_MS = 6000;
   const number = new Intl.NumberFormat();
   const time = (ms) => `${Math.floor(ms / 60000)}:${(ms % 60000 / 1000).toFixed(2).padStart(5, '0')}`;
 
@@ -2055,6 +2059,7 @@ function initAfterhoursArcade() {
   hud.hidden = true;
   hud.innerHTML = `
     <div class="hunt-meter"><strong>GOLD HUNT</strong><span data-count></span><span data-time></span>
+      <span class="hunt-best" data-best></span>
       <button type="button" class="crate-button" data-exit>Exit</button></div>
     <p class="hunt-callout" role="status" data-cue></p>
     <div class="hunt-controls" role="group" aria-label="Hunt controls">
@@ -2067,6 +2072,7 @@ function initAfterhoursArcade() {
   const cue = hud.querySelector('[data-cue]');
   const count = hud.querySelector('[data-count]');
   const clock = hud.querySelector('[data-time]');
+  const bestLabel = hud.querySelector('[data-best]');
   const exit = hud.querySelector('[data-exit]');
 
   const world = createElement('div', 'hunt-world');
@@ -2088,6 +2094,7 @@ function initAfterhoursArcade() {
     <header><h2 id="hunt-result-title">Afterhours Gold Hunt</h2>
       <button type="button" class="crate-button" data-close aria-label="Close result">×</button></header>
     <p data-summary role="status"></p>
+    <p class="hunt-best-line" data-best-line></p>
     <form hidden><label for="huntInitials">Arcade initials</label><div class="crate-entry-row">
       <input id="huntInitials" name="initials" maxlength="3" pattern="[A-Za-z0-9]{3}" autocomplete="off"
         autocapitalize="characters" placeholder="AAA" required>
@@ -2095,7 +2102,7 @@ function initAfterhoursArcade() {
       <button type="button" class="crate-button" data-google>Save with Google</button></form>
     <p data-post-status role="status"></p>
     <details><summary>High scores</summary><p data-board-status></p><ol data-board></ol></details>
-    <button type="button" class="crate-button" data-again>Back to deck</button>`;
+    <button type="button" class="crate-button crate-primary" data-again>Play again</button>`;
   document.body.append(result);
   const form = result.querySelector('form');
   const postStatus = result.querySelector('[data-post-status]');
@@ -2122,6 +2129,55 @@ function initAfterhoursArcade() {
   let courseWidth = 0;
   let cameraFrame = 0;
   let cueUntil = 0;
+  let paused = false;
+  let pausedAt = 0;
+  let pausedTotal = 0;
+  let lowTimeWarned = false;
+  let playerFigure = null;
+  let figureFrame = 0;
+  let figureX = 0;
+  let figureFacing = 1;
+  let figureHeight = 0;
+
+  // Personal bests live in this browser only, one per course.
+  function bestKey(course) { return `afterhoursBest-v${game.VERSION}-${course}`; }
+
+  function readBest(course) {
+    try { return JSON.parse(localStorage.getItem(bestKey(course))) || null; } catch { return null; }
+  }
+
+  function isBetter(stats, best) {
+    return !best || stats.score > best.score || (stats.score === best.score && stats.timeMs < best.timeMs);
+  }
+
+  function saveBest(course, stats) {
+    try { localStorage.setItem(bestKey(course), JSON.stringify(stats)); } catch { /* Optional storage. */ }
+  }
+
+  function describeBest(best) {
+    if (!best) return '';
+    return best.won ? `${time(best.timeMs)} clear · ${number.format(best.score)} pts` : `${best.count}/${records.length} gold`;
+  }
+
+  function showBestInHud(course) {
+    const best = readBest(course);
+    bestLabel.textContent = best ? `Best ${best.won ? time(best.timeMs) : `${best.count}/${records.length}`}` : '';
+  }
+
+  function controlsHint() {
+    return finePointer.matches
+      ? '← → move · Space jumps (again in the air) · ↓ drops through · P pauses'
+      : 'Jump again in the air · Drop falls through a ledge';
+  }
+
+  function popScore(node) {
+    if (reduce.matches) return;
+    const pop = createElement('div', 'hunt-pop', '+1,000');
+    pop.style.translate = node.style.translate;
+    world.append(pop);
+    pop.addEventListener('animationend', () => pop.remove());
+    setTimeout(() => pop.remove(), 1200);
+  }
 
   async function request(endpoint, body, key = '') {
     const response = await fetch('/api/afterhours/' + endpoint, {
@@ -2230,6 +2286,7 @@ function initAfterhoursArcade() {
       records[i].style.translate = `${projectX(record.x)}px ${surfaces[record.surface].top - 19}px`;
     });
     position(finish, game.finish.x, game.finish.y);
+    figureHeight = 0;
     return true;
   }
 
@@ -2247,16 +2304,53 @@ function initAfterhoursArcade() {
     if (target !== scrollY) window.scrollTo({ top: target, behavior: 'instant' });
   }
 
+  // The runner shares the page stickman's procedural figure when it is loaded.
+  function drawPlayer(x, now) {
+    const kit = window.JustNiemanStickFigure;
+    if (!kit) {
+      player.textContent = run.grounded ? ' o\n/|\\\n/ \\' : ' o\n/|\\\n/ >';
+      return;
+    }
+    if (!playerFigure) {
+      playerFigure = kit.createAnimator('hunt-figure');
+      player.replaceChildren(playerFigure.el);
+    }
+    if (!figureHeight) figureHeight = playerFigure.el.getBoundingClientRect().height || 46;
+    const screenX = projectX(x);
+    const dt = figureFrame ? (now - figureFrame) / 1000 : 0;
+    const speed = dt > 0 ? Math.abs(screenX - figureX) / dt : 0;
+    figureFrame = now;
+    figureX = screenX;
+    if (run.vx > 0.5) figureFacing = 1;
+    else if (run.vx < -0.5) figureFacing = -1;
+    playerFigure.update({
+      dt,
+      pose: run.grounded ? 'stand' : run.vy < 0 ? 'jump' : 'fall',
+      speed,
+      // Top running speed is 10 course units per tick.
+      maxSpeed: courseWidth / WIDTH * 10 * 1000 / STEP_MS,
+      grounded: run.grounded,
+      direction: figureFacing,
+      reduced: reduce.matches,
+      heightPx: figureHeight,
+    });
+  }
+
   function render(now) {
     const fraction = Math.max(0, Math.min(1, 1 - (nextTick - now) / STEP_MS));
     const x = previous.x + (run.x - previous.x) * fraction;
     const y = previous.y + (run.y - previous.y) * fraction;
     position(player, x, y);
     followPlayer(projectY(y), now);
-    const stride = !reduce.matches && run.grounded && Math.abs(run.vx) > 1 && run.tick % 12 < 6;
-    player.textContent = !run.grounded ? ' o\n/|\\\n/ >' : stride ? ' o\n<|\\\n/ >' : ' o\n/|\\\n/ \\';
+    drawPlayer(x, now);
     count.textContent = `${run.count}/${records.length} gold`;
     clock.textContent = time(run.tick * STEP_MS);
+    const remaining = (MAX_TICKS - run.tick) * STEP_MS;
+    clock.classList.toggle('is-low', remaining <= LOW_TIME_MS);
+    if (!lowTimeWarned && remaining <= LOW_TIME_MS) {
+      lowTimeWarned = true;
+      announce(`${Math.round(remaining / 1000)} seconds left!`);
+    }
     if (cueUntil && now > cueUntil) { cue.textContent = ''; cueUntil = 0; }
   }
 
@@ -2280,12 +2374,13 @@ function initAfterhoursArcade() {
     document.dispatchEvent(new Event('afterhours:close'));
   }
 
-  function showResult(message, canPost = false) {
+  function showResult(message, canPost = false, bestLine = '') {
     result.querySelector('[data-summary]').textContent = message;
+    result.querySelector('[data-best-line]').textContent = bestLine;
     form.hidden = !canPost;
     postStatus.textContent = '';
     result.hidden = false;
-    result.querySelector('[data-close]').focus({ preventScroll: true });
+    result.querySelector(canPost ? '[data-close]' : '[data-again]').focus({ preventScroll: true });
     if (details.open) void loadBoard();
   }
 
@@ -2298,6 +2393,7 @@ function initAfterhoursArcade() {
     if (!run && !starting) return;
     generation += 1;
     starting = false;
+    paused = false;
     run = null;
     restorePage();
     deck.focus({ preventScroll: true });
@@ -2323,19 +2419,56 @@ function initAfterhoursArcade() {
     const id = generation;
     const local = game.result(run);
     const won = run.result === 'won';
+    const course = run.course;
     if (won && verified) announce('Checking your time…', 11000);
     const confirmation = won && verified ? await pending : null;
     if (generation !== id) return;
     run = null;
     restorePage();
-    if (!won) { showResult(`Time’s up. ${local.count}/${records.length} gold found.`); return; }
-    const clear = confirmation?.result === 'won';
+    const clear = won && confirmation?.result === 'won';
     const stats = clear ? confirmation : local;
+    const previousBest = readBest(course);
+    const attempt = { count: stats.count, timeMs: stats.timeMs, score: stats.score, won };
+    const newBest = isBetter(attempt, previousBest);
+    if (newBest) saveBest(course, attempt);
+    const bestLine = newBest
+      ? (previousBest ? 'New personal best!' : 'First run in the books. Beat it!')
+      : `Personal best: ${describeBest(previousBest)}`;
+    if (!won) { showResult(`Time’s up. ${local.count}/${records.length} gold found.`, false, bestLine); return; }
     showResult(`${stats.count}/${records.length} gold · ${time(stats.timeMs)} · ${number.format(stats.score)} pts` +
-      (clear ? '' : ' · Practice clear'), clear);
+      (clear ? '' : ' · Practice clear'), clear, bestLine);
+  }
+
+  function pause() {
+    if (!run || paused || run.result !== 'playing') return;
+    paused = true;
+    pausedAt = performance.now();
+    cancelAnimationFrame(frame);
+    releaseInputs();
+    cue.textContent = finePointer.matches ? 'Paused · press P or Space to resume' : 'Paused · tap any control to resume';
+    cueUntil = 0;
+  }
+
+  function resume() {
+    if (!paused || !run) return;
+    const now = performance.now();
+    paused = false;
+    pausedTotal += now - pausedAt;
+    if (verified && pausedTotal > MAX_RANKED_PAUSE_MS) {
+      verified = false;
+      actions = [];
+      announce('Paused too long for a ranked time. Finishing as practice.', 3200);
+    } else {
+      announce('Back on the floor!', 1000);
+    }
+    nextTick = now + STEP_MS;
+    cameraFrame = now;
+    figureFrame = 0;
+    frame = requestAnimationFrame(animate);
   }
 
   function animate(now) {
+    if (paused) return;
     let steps = 0;
     while (now >= nextTick && steps++ < 12 && run.result === 'playing') {
       const held = [...keys.values(), ...touches.values()].reduce((mask, bit) => mask | bit, pulses);
@@ -2345,7 +2478,11 @@ function initAfterhoursArcade() {
       const before = run.collected;
       game.step(run, held);
       if (run.collected !== before) {
-        records.forEach((node, i) => node.classList.toggle('is-collected', Boolean(run.collected & (1 << i))));
+        records.forEach((node, i) => {
+          const bit = 1 << i;
+          if ((run.collected & bit) && !(before & bit)) popScore(node);
+          node.classList.toggle('is-collected', Boolean(run.collected & bit));
+        });
         const all = run.count === records.length;
         finish.classList.toggle('is-ready', all);
         announce(all ? 'All gold found! Get to the finish below.' : `+1,000 · ${run.count}/${records.length} gold`);
@@ -2366,6 +2503,13 @@ function initAfterhoursArcade() {
     hud.hidden = false;
     count.textContent = `0/${records.length} gold`;
     clock.textContent = '0:00.00';
+    clock.classList.remove('is-low');
+    paused = false;
+    pausedTotal = 0;
+    lowTimeWarned = false;
+    figureFrame = 0;
+    figureFacing = 1;
+    playerFigure?.reset();
     announce('Get ready…', 10000);
     const deckTop = deck.getBoundingClientRect().top;
     document.documentElement.classList.add('crate-running');
@@ -2373,6 +2517,7 @@ function initAfterhoursArcade() {
     document.dispatchEvent(new Event('afterhours:open'));
     try { guestKey ||= sessionStorage.getItem('afterhoursGuest') || ''; } catch { /* Optional storage. */ }
     const course = courseName(main);
+    showBestInHud(course);
     const info = await request('start', { course }, guestKey).catch(() => null);
     if (generation !== id) return;
     if (info) {
@@ -2402,7 +2547,7 @@ function initAfterhoursArcade() {
     observer.observe(main);
     if (!main.contains(footer)) observer.observe(footer);
     if (main.previousElementSibling?.matches('.hero')) observer.observe(main.previousElementSibling);
-    announce(`${verified ? '' : 'Practice · '}Climb to find all ${records.length} gold records, then return to the footer.`, 2500);
+    announce(`${verified ? '' : 'Practice · '}Grab all ${records.length} gold records in 3:00, then get back to ⚑ FINISH. ${controlsHint()}`, 5000);
     cameraFrame = performance.now();
     nextTick = cameraFrame + STEP_MS;
     frame = requestAnimationFrame(animate);
@@ -2443,6 +2588,18 @@ function initAfterhoursArcade() {
     if (event.key === 'Escape' && (run || starting)) { event.preventDefault(); cancel(); return; }
     if (event.key === 'Escape' && !result.hidden) { event.preventDefault(); closeResult(); return; }
     if (run?.result !== 'playing' || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key.toLowerCase() === 'p' && !event.repeat) {
+      event.preventDefault();
+      if (paused) resume(); else pause();
+      return;
+    }
+    if (paused) {
+      if (keyboard[event.key] || keyboard[event.key.toLowerCase()]) {
+        event.preventDefault();
+        if (!event.repeat) resume();
+      }
+      return;
+    }
     const bit = keyboard[event.key] || keyboard[event.key.toLowerCase()];
     if (!bit || (event.key === ' ' && event.target instanceof HTMLButtonElement)) return;
     event.preventDefault();
@@ -2454,6 +2611,7 @@ function initAfterhoursArcade() {
     button.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 || run?.result !== 'playing') return;
       event.preventDefault();
+      if (paused) { resume(); return; }
       button.setPointerCapture(event.pointerId);
       touches.set(event.pointerId, bit);
       pulses |= bit;
@@ -2465,11 +2623,19 @@ function initAfterhoursArcade() {
         if (![...touches.values()].includes(bit)) button.classList.remove('is-held');
       });
     }
-    button.addEventListener('click', (event) => { if (event.detail === 0 && run?.result === 'playing') pulses |= bit; });
+    button.addEventListener('click', (event) => {
+      if (event.detail !== 0 || run?.result !== 'playing') return;
+      if (paused) resume(); else pulses |= bit;
+    });
   });
   window.addEventListener('blur', releaseInputs);
   window.addEventListener('resize', measure, { passive: true });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
+  // Switching tabs or apps pauses the hunt instead of throwing the run away.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    if (starting) cancel();
+    else pause();
+  });
   document.addEventListener('afterhours:bump', start);
   deck.addEventListener('click', () => {
     if (run || starting) return;
@@ -2479,7 +2645,10 @@ function initAfterhoursArcade() {
   });
   exit.addEventListener('click', cancel);
   result.querySelector('[data-close]').addEventListener('click', closeResult);
-  result.querySelector('[data-again]').addEventListener('click', () => deck.click());
+  result.querySelector('[data-again]').addEventListener('click', () => {
+    closeResult();
+    void start();
+  });
   details.addEventListener('toggle', () => { if (details.open) void loadBoard(); });
   form.addEventListener('submit', (event) => { event.preventDefault(); void post(false); });
   form.querySelector('[data-google]').addEventListener('click', () => void post(true));

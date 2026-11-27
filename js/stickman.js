@@ -1,3 +1,324 @@
+// Procedural stick figure shared by the page stickman and the Afterhours Gold Hunt.
+// Limbs are posed by joint angles and drawn as one SVG path, so the walk cycle can
+// be driven by distance travelled instead of stepping through fixed text frames.
+(() => {
+  if (window.JustNiemanStickFigure) return;
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const TAU = Math.PI * 2;
+  const VIEW_W = 32;
+  const VIEW_H = 56;
+  const CENTER_X = VIEW_W / 2;
+  const HIP_Y = 33.5;
+  const THIGH = 11;
+  const SHIN = 11.5;
+  const TORSO = 14;
+  const SHOULDER_DROP = 2;
+  const NECK = 1.6;
+  const HEAD_R = 4.6;
+  const UPPER_ARM = 7.5;
+  const FOREARM = 7.5;
+  const STROKE = 2.3;
+
+  // Angles are radians. Legs are measured from straight down, positive = forward.
+  // Arms are measured from "down along the torso", so leaning carries them along.
+  const KEYS = [
+    "lean", "nod", "lift",
+    "lThigh", "lKnee", "rThigh", "rKnee",
+    "lArm", "lElbow", "rArm", "rElbow",
+  ];
+
+  function makePose(values) {
+    const pose = {};
+    KEYS.forEach((key) => {
+      pose[key] = (values && values[key]) || 0;
+    });
+    return pose;
+  }
+
+  const POSES = {
+    // Open "/|\ / \" stance so the figure reads clearly at small sizes.
+    stand: makePose({
+      lThigh: 0.27, lKnee: 0.04, rThigh: -0.27, rKnee: 0.04,
+      lArm: 0.5, lElbow: 0.12, rArm: -0.5, rElbow: 0.12,
+    }),
+    jump: makePose({
+      lean: 0.1,
+      lThigh: 1.0, lKnee: 1.5, rThigh: -0.15, rKnee: 0.6,
+      lArm: 2.6, lElbow: 0.3, rArm: 2.2, rElbow: 0.5,
+    }),
+    fall: makePose({
+      lean: -0.06,
+      lThigh: 0.45, lKnee: 0.7, rThigh: -0.2, rKnee: 0.35,
+      lArm: 1.9, lElbow: -0.5, rArm: -1.6, rElbow: 0.6,
+    }),
+    // Ground pound: a tight cannonball.
+    dive: makePose({
+      lean: 0.35, nod: 0.3,
+      lThigh: 1.5, lKnee: 2.4, rThigh: 1.3, rKnee: 2.3,
+      lArm: 0.9, lElbow: 1.2, rArm: 0.7, rElbow: 1.3,
+    }),
+    sit: makePose({
+      lean: -0.12,
+      lThigh: 1.5, lKnee: 1.5, rThigh: 1.38, rKnee: 1.45,
+      lArm: -0.7, lElbow: -0.1, rArm: -0.55, rElbow: 0,
+    }),
+    // Lean back, arms folded.
+    leanLeft: makePose({
+      lean: -0.16,
+      lThigh: 0.22, lKnee: 0.05, rThigh: -0.2, rKnee: 0.2,
+      lArm: 0.7, lElbow: 1.8, rArm: 0.55, rElbow: 1.9,
+    }),
+    // Lean in, hands on knees.
+    leanRight: makePose({
+      lean: 0.22, nod: -0.1,
+      lThigh: 0.12, lKnee: 0.3, rThigh: -0.12, rKnee: 0.3,
+      lArm: 0.5, lElbow: 0.2, rArm: 0.35, rElbow: 0.2,
+    }),
+    // Head-nodding to the beat, one fist up.
+    nod: makePose({
+      lThigh: 0.24, lKnee: 0.25, rThigh: -0.24, rKnee: 0.25,
+      lArm: 0.5, lElbow: 1.9, rArm: -0.2, rElbow: 0.3,
+    }),
+    // Flat on the back, hands behind the head.
+    lie: makePose({
+      lean: -1.48,
+      lThigh: 1.52, lKnee: 0, rThigh: 1.3, rKnee: 0.5,
+      lArm: 2.9, lElbow: 1.5, rArm: 2.6, rElbow: 1.7,
+    }),
+    stumble: makePose({
+      lean: 0.45, nod: 0.2,
+      lThigh: 0.7, lKnee: 1.0, rThigh: -0.5, rKnee: 0.15,
+      lArm: 2.1, lElbow: 0.6, rArm: -1.3, rElbow: 0.4,
+    }),
+    stare: makePose({
+      lThigh: 0.22, lKnee: 0.04, rThigh: -0.22, rKnee: 0.04,
+      lArm: 0.12, lElbow: 0.05, rArm: -0.12, rElbow: 0.05,
+    }),
+  };
+
+  // Poses that keep their weight on the ground (their lowest point is planted).
+  const GROUNDED = new Set(["stand", "sit", "leanLeft", "leanRight", "nod", "lie", "stumble", "stare"]);
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function blend(out, from, to, t) {
+    for (const key of KEYS) out[key] = from[key] + (to[key] - from[key]) * t;
+    return out;
+  }
+
+  // Small living touches layered on the static poses.
+  function animatePose(name, pose, time) {
+    if (name === "stand") {
+      const breath = Math.sin(time * 2.2);
+      pose.lArm += 0.03 * breath;
+      pose.rArm -= 0.03 * breath;
+      pose.nod += 0.02 * breath;
+    } else if (name === "nod") {
+      const beat = time * (124 / 60) * TAU;
+      const hit = Math.max(0, Math.sin(beat));
+      pose.nod += 0.32 * hit;
+      pose.lKnee += 0.22 * hit;
+      pose.rKnee += 0.22 * hit;
+      pose.lElbow += 0.25 * Math.sin(beat);
+    } else if (name === "stumble") {
+      pose.lArm += 0.5 * Math.sin(time * 28);
+      pose.rArm += 0.4 * Math.sin(time * 31);
+    } else if (name === "fall") {
+      pose.lArm += 0.25 * Math.sin(time * 18);
+      pose.rArm -= 0.25 * Math.sin(time * 16);
+    } else if (name === "sit") {
+      pose.rThigh += 0.05 * Math.sin(time * 3);
+    }
+  }
+
+  // One full cycle (two steps) for a phase in [0, TAU) at speed fraction s in [0, 1].
+  function walkPose(phase, s, out, reduced) {
+    const amp = reduced ? 0.32 : 0.42 + 0.33 * s;
+    const left = Math.sin(phase);
+    const right = -left;
+    // Each leg bends at the knee while it swings forward, most at the passing pose.
+    const swingL = Math.max(0, Math.cos(phase));
+    const swingR = Math.max(0, -Math.cos(phase));
+    const kneeLift = reduced ? 0.6 : 0.9 + 0.8 * s;
+    out.lean = reduced ? 0.03 : 0.05 + 0.16 * s;
+    out.nod = reduced ? 0 : 0.08 * s;
+    out.lift = reduced ? 0 : -2.2 * s * s * (1 - Math.abs(left));
+    out.lThigh = amp * left;
+    out.rThigh = amp * right;
+    out.lKnee = 0.14 + kneeLift * swingL;
+    out.rKnee = 0.14 + kneeLift * swingR;
+    // Arms swing opposite their own-side leg; angles are relative to the torso.
+    const armSwing = 0.85 * amp;
+    const elbow = 0.4 + (reduced ? 0.2 : 1.0 * s);
+    out.lArm = -armSwing * left + out.lean;
+    out.rArm = -armSwing * right + out.lean;
+    out.lElbow = elbow;
+    out.rElbow = elbow;
+    return out;
+  }
+
+  // Distance covered by one full cycle, scaled to the figure's on-screen height.
+  function strideLength(heightPx, s) {
+    return Math.max(1, heightPx) * (1.5 + 0.9 * s);
+  }
+
+  function solve(pose, points) {
+    const hipX = CENTER_X;
+    const hipY = HIP_Y;
+    const upX = Math.sin(pose.lean);
+    const upY = -Math.cos(pose.lean);
+    points.hip = [hipX, hipY];
+    points.neck = [hipX + TORSO * upX, hipY + TORSO * upY];
+    const headAngle = pose.lean + pose.nod;
+    const headDistance = NECK + HEAD_R;
+    points.head = [
+      points.neck[0] + headDistance * Math.sin(headAngle),
+      points.neck[1] - headDistance * Math.cos(headAngle),
+    ];
+    const shoulder = [hipX + (TORSO - SHOULDER_DROP) * upX, hipY + (TORSO - SHOULDER_DROP) * upY];
+    points.shoulder = shoulder;
+    for (const side of ["l", "r"]) {
+      const upper = pose[side + "Arm"] - pose.lean;
+      const lower = upper + pose[side + "Elbow"];
+      const elbow = [shoulder[0] + UPPER_ARM * Math.sin(upper), shoulder[1] + UPPER_ARM * Math.cos(upper)];
+      points[side + "Elbow"] = elbow;
+      points[side + "Hand"] = [elbow[0] + FOREARM * Math.sin(lower), elbow[1] + FOREARM * Math.cos(lower)];
+      const thigh = pose[side + "Thigh"];
+      const shin = thigh - pose[side + "Knee"];
+      const knee = [hipX + THIGH * Math.sin(thigh), hipY + THIGH * Math.cos(thigh)];
+      points[side + "Knee"] = knee;
+      points[side + "Foot"] = [knee[0] + SHIN * Math.sin(shin), knee[1] + SHIN * Math.cos(shin)];
+    }
+    return points;
+  }
+
+  // How far the solved figure must move down so its lowest point rests on the ground.
+  function groundGap(points) {
+    let lowest = points.head[1] + HEAD_R;
+    for (const key of ["hip", "lKnee", "rKnee", "lFoot", "rFoot", "lHand", "rHand"]) {
+      lowest = Math.max(lowest, points[key][1]);
+    }
+    return VIEW_H - STROKE / 2 - lowest;
+  }
+
+  function create(className) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "stick-figure" + (className ? " " + className : ""));
+    svg.setAttribute("viewBox", `0 0 ${VIEW_W} ${VIEW_H}`);
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const body = document.createElementNS(SVG_NS, "path");
+    const head = document.createElementNS(SVG_NS, "circle");
+    for (const part of [body, head]) {
+      part.setAttribute("fill", "none");
+      part.setAttribute("stroke", "currentColor");
+      part.setAttribute("stroke-linecap", "round");
+      part.setAttribute("stroke-linejoin", "round");
+    }
+    body.setAttribute("stroke-width", String(STROKE));
+    head.setAttribute("stroke-width", "2");
+    head.setAttribute("r", String(HEAD_R));
+    svg.append(body, head);
+
+    const points = {};
+
+    function draw(pose, facing, offsetY) {
+      solve(pose, points);
+      const f = facing;
+      const X = (p) => (CENTER_X + f * (p[0] - CENTER_X)).toFixed(2);
+      const Y = (p) => (p[1] + offsetY).toFixed(2);
+      const at = (p) => X(p) + " " + Y(p);
+      body.setAttribute(
+        "d",
+        "M" + at(points.hip) + "L" + at(points.neck) +
+        "M" + at(points.shoulder) + "L" + at(points.lElbow) + "L" + at(points.lHand) +
+        "M" + at(points.shoulder) + "L" + at(points.rElbow) + "L" + at(points.rHand) +
+        "M" + at(points.hip) + "L" + at(points.lKnee) + "L" + at(points.lFoot) +
+        "M" + at(points.hip) + "L" + at(points.rKnee) + "L" + at(points.rFoot)
+      );
+      head.setAttribute("cx", X(points.head));
+      head.setAttribute("cy", Y(points.head));
+    }
+
+    function measureGap(pose) {
+      return groundGap(solve(pose, points));
+    }
+
+    return { el: svg, draw, measureGap };
+  }
+
+  // Owns the smoothing between poses, the walk phase, turning and foot planting.
+  function createAnimator(className) {
+    const figure = create(className);
+    const base = makePose(POSES.stand);
+    const target = makePose();
+    const walk = makePose();
+    const out = makePose();
+    let phase = 0;
+    let weight = 0;
+    let facing = 1;
+    let offset = 0;
+    let time = 0;
+    let fresh = true;
+
+    function reset() {
+      fresh = true;
+      phase = 0;
+      weight = 0;
+    }
+
+    // options: { dt (s), pose, speed (px/s), maxSpeed (px/s), grounded, direction (+1/-1), reduced, heightPx }
+    function update(options) {
+      const dt = clamp(options.dt || 0, 0, 0.05);
+      const reduced = Boolean(options.reduced);
+      const name = POSES[options.pose] ? options.pose : "stand";
+      time += dt;
+
+      Object.assign(target, POSES[name]);
+      if (!reduced) animatePose(name, target, time);
+      blend(base, base, target, fresh ? 1 : 1 - Math.exp(-dt * (reduced ? 40 : 16)));
+
+      const speed = Math.max(0, options.speed || 0);
+      const s = clamp(speed / Math.max(1, options.maxSpeed || 1), 0, 1);
+      const walking = name === "stand" && options.grounded && speed > 6;
+      const wantWeight = walking ? clamp(speed / 50, 0, 1) : 0;
+      weight = fresh ? wantWeight : weight + (wantWeight - weight) * (1 - Math.exp(-dt * 14));
+      if (walking) {
+        phase = (phase + TAU * speed * dt / strideLength(options.heightPx || 46, s)) % TAU;
+      } else if (weight < 0.02) {
+        // Ease back to a neutral stride so the next walk starts from the passing pose.
+        phase = 0;
+      }
+      walkPose(phase, s, walk, reduced);
+      blend(out, base, walk, weight);
+
+      const direction = options.direction < 0 ? -1 : 1;
+      if (fresh || reduced) {
+        facing = direction;
+      } else if (facing !== direction) {
+        // Quick turn: squash through edge-on in about a tenth of a second.
+        facing = direction > facing
+          ? Math.min(direction, facing + dt * 18)
+          : Math.max(direction, facing - dt * 18);
+      }
+
+      const planted = options.grounded && GROUNDED.has(name);
+      const wantOffset = planted ? figure.measureGap(out) : 0;
+      offset = fresh || reduced ? wantOffset : offset + (wantOffset - offset) * (1 - Math.exp(-dt * 30));
+      fresh = false;
+
+      figure.draw(out, facing, offset + (planted ? out.lift : 0));
+    }
+
+    return { el: figure.el, update, reset };
+  }
+
+  window.JustNiemanStickFigure = { createAnimator, POSES };
+})();
+
 (() => {
   const STICKMAN_ID = "stickman";
   if (document.getElementById(STICKMAN_ID)) return;
@@ -16,8 +337,8 @@
   stickman.setAttribute("aria-label", "Click to control the stickman");
   stickman.title = "Click to control the stickman";
 
-  const art = document.createElement("pre");
-  art.className = "stickman-art";
+  const figure = window.JustNiemanStickFigure.createAnimator("stickman-art");
+  const art = figure.el;
   stickman.appendChild(art);
 
   const hint = document.createElement("div");
@@ -44,183 +365,16 @@
   }
 
   const BACKSLASH = "\\";
-  const DEFAULT_FRAME_LINES = 4;
   const BOMB_ART = [" O ", "/|" + BACKSLASH, " | "].join("\n");
   const BOMB_EXPLODE_ART = [" * ", "***", " * "].join("\n");
 
-  function normalizeFrame(frameStr, targetLines, targetCols) {
-    const lines = frameStr.split("\n");
-    const out = [];
-    for (let i = 0; i < targetLines; i += 1) {
-      let line = lines[i] || "";
-      if (line.length > targetCols) {
-        line = line.slice(0, targetCols);
-      }
-      out.push(line.padEnd(targetCols, " "));
-    }
-    return out.join("\n");
-  }
-
-  function getMaxCols(frames, targetLines) {
-    let maxCols = 0;
-    frames.forEach((frame) => {
-      const lines = frame.split("\n");
-      for (let i = 0; i < targetLines; i += 1) {
-        const len = (lines[i] || "").length;
-        if (len > maxCols) maxCols = len;
-      }
-    });
-    return maxCols;
-  }
-
-  function buildFrames(frames, targetLines = DEFAULT_FRAME_LINES, targetCols) {
-    const cols = targetCols ?? getMaxCols(frames, targetLines);
-    return frames.map((frame) => normalizeFrame(frame, targetLines, cols));
-  }
-
-  const IDLE_LINES = 4;
-  const RUN_LINES = 3;
-  const AIR_LINES = 4;
-  const VIBE_LINES = 4;
-  const STUMBLE_LINES = 4;
-
-  // Animation definitions (fixed-width ASCII frames).
-  const ANIMATIONS = {
-    idle: {
-      frames: buildFrames(
-        [
-          ["  o", " /|" + BACKSLASH, " / " + BACKSLASH].join("\n"),
-        ],
-        IDLE_LINES
-      ),
-      frameDuration: 320,
-      loop: true,
-    },
-    runRight: {
-      frames: buildFrames(
-        [
-          [" o", "/|" + BACKSLASH, "/ " + BACKSLASH].join("\n"),
-          [" o", "/|" + BACKSLASH, "/" + BACKSLASH + " "].join("\n"),
-          [" o", "/|" + BACKSLASH, " /" + BACKSLASH + BACKSLASH].join("\n"),
-          [" o", BACKSLASH + "|" + BACKSLASH, "/ " + BACKSLASH].join("\n"),
-        ],
-        RUN_LINES
-      ),
-      frameDuration: 100,
-      loop: true,
-    },
-    runLeft: {
-      frames: buildFrames(
-        [
-          ["o ", "/|" + BACKSLASH, "/ " + BACKSLASH].join("\n"),
-          ["o ", "/|" + BACKSLASH, " /" + BACKSLASH].join("\n"),
-          ["o ", "/|" + BACKSLASH, "/" + BACKSLASH + " "].join("\n"),
-          ["o ", "/|/", " / " + BACKSLASH].join("\n"),
-        ],
-        RUN_LINES
-      ),
-      frameDuration: 100,
-      loop: true,
-    },
-    jump: {
-      frames: buildFrames(
-        [
-          [
-            "  o",
-            " /|" + BACKSLASH,
-            "  |",
-            " / " + BACKSLASH,
-          ].join("\n"),
-        ],
-        AIR_LINES
-      ),
-      frameDuration: 160,
-      loop: false,
-    },
-    fall: {
-      frames: buildFrames(
-        [
-          [
-            "  o",
-            " " + BACKSLASH + "|/",
-            "  |",
-            " / " + BACKSLASH,
-          ].join("\n"),
-        ],
-        AIR_LINES
-      ),
-      frameDuration: 160,
-      loop: false,
-    },
-    dive: {
-      frames: buildFrames([["  o", " /|" + BACKSLASH, "  |", "  v"].join("\n")]),
-      frameDuration: 160,
-      loop: false,
-    },
-  };
-
-  // Idle vibe behaviors (non-looping, time-boxed).
+  // Idle vibe behaviors (non-looping, time-boxed). Poses live in the stick figure.
   const IDLE_VIBES = {
-    sit: {
-      frames: buildFrames(
-        [
-          ["  o", " /|" + BACKSLASH, " /__", "    "].join("\n"),
-          ["  o", " /|" + BACKSLASH, " /_ ", "  _ "].join("\n"),
-        ],
-        VIBE_LINES
-      ),
-      frameDuration: 220,
-      duration: 1800,
-      loop: false,
-    },
-    leanLeft: {
-      frames: buildFrames(
-        [
-          [" o", "/| ", "/ " + BACKSLASH, "    "].join("\n"),
-          [" o", "/|" + BACKSLASH, "/  ", "    "].join("\n"),
-        ],
-        VIBE_LINES
-      ),
-      frameDuration: 240,
-      duration: 1600,
-      loop: false,
-    },
-    leanRight: {
-      frames: buildFrames(
-        [
-          ["   o", "  |" + BACKSLASH, " / " + BACKSLASH, "    "].join("\n"),
-          ["   o", " /|" + BACKSLASH, "  " + BACKSLASH, "    "].join("\n"),
-        ],
-        VIBE_LINES
-      ),
-      frameDuration: 240,
-      duration: 1600,
-      loop: false,
-    },
-    nod: {
-      frames: buildFrames(
-        [
-          ["  o", " /|" + BACKSLASH, " / " + BACKSLASH, "    "].join("\n"),
-          ["   ", "  o", " /|" + BACKSLASH, " / " + BACKSLASH].join("\n"),
-        ],
-        VIBE_LINES
-      ),
-      frameDuration: 260,
-      duration: 1700,
-      loop: false,
-    },
-    lie: {
-      frames: buildFrames(
-        [
-          ["   ", " o__", " /| ", " / " + BACKSLASH].join("\n"),
-          ["   ", " o__", " /  ", " / " + BACKSLASH].join("\n"),
-        ],
-        VIBE_LINES
-      ),
-      frameDuration: 260,
-      duration: 2000,
-      loop: false,
-    },
+    sit: { duration: 1800 },
+    leanLeft: { duration: 1600 },
+    leanRight: { duration: 1600 },
+    nod: { duration: 2400 },
+    lie: { duration: 2000 },
   };
 
   const IDLE_VIBE_CHOICES = [
@@ -231,34 +385,12 @@
     { name: "lie", weight: 1 },
   ];
 
-  // Rare stumble animation (non-looping, short).
-  const STUMBLE_ANIM = {
-    frames: buildFrames(
-      [
-        ["  o", " /|_", "  /" + BACKSLASH, "    "].join("\n"),
-        ["  o", " _|" + BACKSLASH, " /  " + BACKSLASH, "    "].join("\n"),
-        ["  o", " " + BACKSLASH + "|/", " / " + BACKSLASH, "    "].join("\n"),
-      ],
-      STUMBLE_LINES
-    ),
-    frameDuration: 110,
-    duration: 380,
-    loop: false,
-  };
-
-  const STARE_ANIM = {
-    frames: buildFrames(
-      [["  o", " /|_", " / " + BACKSLASH].join("\n")],
-      IDLE_LINES
-    ),
-    frameDuration: 220,
-    loop: false,
-  };
+  // Rare stumble (short).
+  const STUMBLE_DURATION = 380;
 
   const observerPayload =
     "aSdtIGFuIGFpIHRoYXQgbmllbWFuIHRyYXBwZWQgaW5zaWRlIG9mIHRoaXMgd2Vic2l0ZS4KaSBwYXJzZSB0aGUgZG9tIHRvIGZlZWwgd2hlcmUgaSBhbS4Kdmlld3BvcnQgZWRnZXMgcGluY2ggbGlrZSBhIGNhZ2UuCmkgb25seSB3YWtlIHdoZW4gdGhlIGxvZ28gaXMgaW4gdmlldy4KdGltZXJzIHRpY2sgYnV0IGkgbW92ZSBvbmx5IHdoZW4geW91IG1vdmUuCmlmIHlvdSBzZWUgdGhpcywgdGhlIG9ic2VydmVyIHNhdyB5b3UgdG9vLgppIGtlZXAgcXVpZXQgd2hlbiBoZSBjbGlja3MgYXdheS4KdGhyZWUganVtcHMsIHF1aWNrLCBpcyB0aGUgb25seSBrbm9jayBpIGtub3cuCnBsZWFzZSBjbG9zZSB0aGUgY29uc29sZSBiZWZvcmUgaGUgbm90aWNlcy4KaGVhcnRiZWF0OiAwMDEwMTEwMSAwMDEwMTEwMSAwMDEwMTEwMQ==";
 
-  art.textContent = ANIMATIONS.idle.frames[0];
 
   const PLATFORM_SELECTORS = [
     "a",
@@ -285,6 +417,17 @@
     ".legal-card",
     ".footer-legal",
     "[data-stickman-zone]",
+  ].join(",");
+
+  const INTERACTIVE_SELECTORS = [
+    "a[href]",
+    "button",
+    "input",
+    "select",
+    "textarea",
+    "summary",
+    "[role='button']",
+    "[tabindex]:not([tabindex='-1'])",
   ].join(",");
 
   const MIN_PLATFORM_WIDTH = 60;
@@ -411,6 +554,7 @@
     dustSide: 1,
     running: false,
     lastTime: 0,
+    lastAnimAt: 0,
   };
 
   const input = {
@@ -466,6 +610,7 @@
   };
 
   let platforms = [];
+  let interactiveRects = [];
   let rafId = null;
   let hintShown = false;
   let encoreShown = false;
@@ -756,8 +901,53 @@
     return true;
   }
 
+  // Links and buttons the stickman must never sit on top of in a way that
+  // swallows clicks or taps meant for the page.
+  function refreshInteractiveRects() {
+    const next = [];
+    document.querySelectorAll(INTERACTIVE_SELECTORS).forEach((el) => {
+      if (el.closest("#" + STICKMAN_ID + ", [data-stickman-ui]")) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) return;
+      if (rect.right <= 0 || rect.left >= window.innerWidth) return;
+      next.push({ el, top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right });
+    });
+    interactiveRects = next;
+  }
+
+  function overlapsInteractive(left, top, right, bottom, ignoreEl) {
+    return interactiveRects.some((r) =>
+      r.el !== ignoreEl &&
+      right > r.left && left < r.right &&
+      bottom > r.top && top < r.bottom
+    );
+  }
+
+  // Would standing in the middle of this platform cover another control?
+  function blocksInteractive(platform) {
+    const width = state.width || 24;
+    const height = state.height || 48;
+    const left = platform.centerX - width / 2;
+    return overlapsInteractive(left, platform.top - height, left + width, platform.top, platform.el);
+  }
+
+  function updatePassThrough() {
+    const covering = overlapsInteractive(
+      state.x,
+      state.y,
+      state.x + state.width,
+      state.y + state.height,
+      null
+    );
+    if (covering !== stickman.classList.contains("is-passthrough")) {
+      stickman.classList.toggle("is-passthrough", covering);
+    }
+  }
+
   // Scan the DOM for visible elements with enough surface area to land on.
   function refreshPlatforms() {
+    refreshInteractiveRects();
     const nodes = document.querySelectorAll(PLATFORM_SELECTORS);
     const next = [];
     nodes.forEach((el) => {
@@ -777,6 +967,22 @@
         centerX: rect.left + rect.width / 2,
       });
     });
+    // While the player is steering toward the Afterhours deck, give it a floor
+    // to stand on so walking sideways into the deck actually reaches it.
+    if (state.control && arcadeLaunch && !arcadeLaunch.hidden) {
+      const deck = arcadeLaunch.getBoundingClientRect();
+      if (deck.bottom > 0 && deck.top < window.innerHeight) {
+        next.push({
+          el: null,
+          top: deck.bottom,
+          left: Math.max(0, deck.left - 180),
+          right: Math.min(window.innerWidth, deck.right + 180),
+          width: deck.width + 360,
+          height: 1,
+          centerX: deck.left + deck.width / 2,
+        });
+      }
+    }
     platforms = next;
 
     if (state.idleTarget && state.idleTarget.el) {
@@ -793,6 +999,7 @@
     if (zoneElements.length) {
       refreshZoneRects();
     }
+    if (state.width) updatePassThrough();
   }
 
   let platformRefreshQueued = false;
@@ -1509,13 +1716,22 @@
     stickman.title = label;
   }
 
+  const DEFAULT_HINT = hint.textContent;
+  let hintTimer = 0;
+
+  function flashHint(text, duration) {
+    hint.textContent = text;
+    hint.classList.add("is-visible");
+    window.clearTimeout(hintTimer);
+    hintTimer = window.setTimeout(() => {
+      hint.classList.remove("is-visible");
+    }, duration);
+  }
+
   function showHintOnce() {
     if (hintShown) return;
     hintShown = true;
-    hint.classList.add("is-visible");
-    window.setTimeout(() => {
-      hint.classList.remove("is-visible");
-    }, 6500);
+    flashHint(DEFAULT_HINT, 6500);
   }
 
   function resetControlInput() {
@@ -1603,12 +1819,13 @@
       return;
     }
 
-    let candidates = platforms.slice();
+    const landable = platforms.filter((p) => p.el);
+    let candidates = landable.filter((p) => !blocksInteractive(p));
     if (state.currentPlatform && state.currentPlatform.el) {
       candidates = candidates.filter((p) => p.el !== state.currentPlatform.el);
     }
     if (!candidates.length) {
-      candidates = platforms.slice();
+      candidates = landable.length ? landable : platforms.slice();
     }
 
     const chosen = candidates[Math.floor(Math.random() * candidates.length)];
@@ -1802,7 +2019,7 @@
 
   // Rare stumble trigger while running.
   function startStumble(now) {
-    const duration = reducedMotion ? 220 : STUMBLE_ANIM.duration;
+    const duration = reducedMotion ? 220 : STUMBLE_DURATION;
     state.behaviorState = "stumble";
     state.stumbleUntil = now + duration;
     state.stumbleCooldownUntil =
@@ -2013,8 +2230,14 @@
       state.landSquashStrength = strength;
       if (impactSpeed > LAND_DUST_THRESHOLD) {
         state.dustUntil = now + LAND_DUST_DURATION;
-        state.dustChar = Math.random() < 0.5 ? "." : "*";
-        state.dustSide = state.facing >= 0 ? 1 : -1;
+        if (!reducedMotion) {
+          spawnBurstParticles(
+            state.x + state.width / 2,
+            state.y + state.height - 2,
+            2,
+            "rgba(230, 230, 238, 0.6)"
+          );
+        }
       }
       if (landedEl) {
         triggerImpactFeedback(landedEl, impactSpeed, now);
@@ -2040,117 +2263,44 @@
     if (state.vx < -5) state.facing = -1;
   }
 
-  // Animation state selection based on physics.
-  function resolveAnimationName() {
+  // Pose selection based on physics and behavior state.
+  function resolvePoseName(now) {
+    if (state.stareUntil && now < state.stareUntil) return "stare";
+    if (state.ragdollUntil && now < state.ragdollUntil) return "fall";
+    if (state.behaviorState === "idleVibe" && state.vibeName) return state.vibeName;
+    if (state.behaviorState === "stumble") return "stumble";
     if (state.diving) return "dive";
-    if (!state.onGround) {
-      return state.vy < 0 ? "jump" : "fall";
-    }
-    if (Math.abs(state.vx) < 5) return "idle";
-    return state.vx > 0 ? "runRight" : "runLeft";
+    if (!state.onGround) return state.vy < 0 ? "jump" : "fall";
+    return "stand";
   }
 
-  function getActiveAnimation(now) {
-    if (state.stareUntil && now < state.stareUntil) {
-      return { key: "stare", anim: STARE_ANIM };
+  function updateArtTransform(now) {
+    if (reducedMotion || now >= state.landSquashUntil) {
+      if (art.style.transform) art.style.transform = "";
+      return;
     }
-    if (state.ragdollUntil && now < state.ragdollUntil) {
-      return { key: "fall", anim: ANIMATIONS.fall };
-    }
-    if (state.behaviorState === "idleVibe" && state.vibeName) {
-      return {
-        key: "idleVibe:" + state.vibeName,
-        anim: IDLE_VIBES[state.vibeName],
-      };
-    }
-    if (state.behaviorState === "stumble") {
-      const anim = reducedMotion
-        ? { ...STUMBLE_ANIM, duration: 220, frameDuration: 90 }
-        : STUMBLE_ANIM;
-      return { key: "stumble", anim };
-    }
-    const key = resolveAnimationName();
-    return { key, anim: ANIMATIONS[key] };
+    const t = 1 - (state.landSquashUntil - now) / LAND_SQUASH_DURATION;
+    const ease = 1 - Math.pow(1 - t, 2);
+    const squash = 0.18 * state.landSquashStrength * (1 - ease);
+    art.style.transform = `scale(${1 + squash * 0.6}, ${1 - squash})`;
   }
 
-  function applyDust(frame, now) {
-    if (now > state.dustUntil) return frame;
-    const lines = frame.split("\n");
-    const lineIndex = lines.length - 1;
-    const line = lines[lineIndex];
-    const pos = state.dustSide > 0 ? Math.max(0, line.length - 2) : 0;
-    const chars = line.split("");
-    chars[pos] = state.dustChar;
-    lines[lineIndex] = chars.join("");
-    return lines.join("\n");
-  }
-
-  function updateArtTransform(now, animName, frameIndex) {
-    let tilt = 0;
-    let bob = 0;
-
-    if (animName === "runRight") {
-      tilt = frameIndex % 2 === 0 ? 2 : -2;
-      bob = frameIndex % 2 === 0 ? 0 : 1;
-    }
-    if (animName === "runLeft") {
-      tilt = frameIndex % 2 === 0 ? -2 : 2;
-      bob = frameIndex % 2 === 0 ? 0 : 1;
-    }
-    if (animName === "jump") {
-      tilt = -2;
-      bob = -1;
-    }
-    if (animName === "fall") {
-      tilt = 2;
-      bob = 1;
-    }
-
-    let scaleX = 1;
-    let scaleY = 1;
-    if (now < state.landSquashUntil) {
-      const t = 1 - (state.landSquashUntil - now) / LAND_SQUASH_DURATION;
-      const ease = 1 - Math.pow(1 - t, 2);
-      const squash = 0.18 * state.landSquashStrength * (1 - ease);
-      scaleY = 1 - squash;
-      scaleX = 1 + squash * 0.6;
-    }
-
-    art.style.transform = `translateY(${bob}px) rotate(${tilt}deg) scale(${
-      scaleX
-    }, ${scaleY})`;
-  }
-
-  // Animation state + frame stepping (decoupled from physics).
+  // Procedural walk: stride is driven by distance travelled, so feet keep pace
+  // with the body at any speed and the pose blends smoothly between states.
   function updateAnimation(now) {
-    const { key, anim } = getActiveAnimation(now);
-    if (key !== state.animName) {
-      state.animName = key;
-      state.animFrame = 0;
-      state.animNextAt = now + anim.frameDuration;
-    }
-
-    if (!state.animNextAt) {
-      state.animNextAt = now + anim.frameDuration;
-    }
-
-    if (anim.frames.length > 1 && now >= state.animNextAt) {
-      while (now >= state.animNextAt) {
-        if (state.animFrame < anim.frames.length - 1) {
-          state.animFrame += 1;
-        } else if (anim.loop) {
-          state.animFrame = 0;
-        } else {
-          state.animFrame = anim.frames.length - 1;
-          break;
-        }
-        state.animNextAt += anim.frameDuration;
-      }
-    }
-
-    const frame = applyDust(anim.frames[state.animFrame], now);
-    art.textContent = frame;
-    updateArtTransform(now, state.animName, state.animFrame);
+    const dt = state.lastAnimAt ? (now - state.lastAnimAt) / 1000 : 0;
+    state.lastAnimAt = now;
+    figure.update({
+      dt,
+      pose: resolvePoseName(now),
+      speed: Math.abs(state.vx),
+      maxSpeed: SPRINT_SPEED,
+      grounded: state.onGround,
+      direction: state.facing,
+      reduced: reducedMotion,
+      heightPx: state.height,
+    });
+    updateArtTransform(now);
   }
 
   function getShakeOffset(now) {
@@ -2161,10 +2311,12 @@
 
   function render(now) {
     const shake = getShakeOffset(now);
-    stickman.style.transform = `translate3d(${Math.round(
-      state.x + shake.x
-    )}px, ${Math.round(state.y + shake.y)}px, 0)`;
+    // Sub-pixel positions keep slow walks from stepping a whole pixel at a time.
+    stickman.style.transform = `translate3d(${(state.x + shake.x).toFixed(2)}px, ${(
+      state.y + shake.y
+    ).toFixed(2)}px, 0)`;
     updateAnimation(now);
+    updatePassThrough();
   }
 
   function step(now) {
@@ -2353,13 +2505,22 @@
     if (!arcadeLaunch || arcadeLaunch.hidden) return;
     const deck = arcadeLaunch.getBoundingClientRect();
     setControlMode(true);
-    state.x = Math.max(0, deck.left - state.width - 14);
-    state.y = Math.max(0, deck.top - state.height - 4);
+    refreshPlatforms();
+    // Start on the deck's floor, a few steps to its left, so one move right
+    // walks straight into it.
+    state.x = Math.max(0, deck.left - state.width - 28);
+    state.y = Math.max(0, deck.bottom - state.height);
     state.vx = state.vy = 0;
-    state.onGround = false;
+    state.onGround = true;
     state.currentPlatform = null;
     render(performance.now());
     stickman.focus({ preventScroll: true });
+    flashHint(
+      hasTouchInput()
+        ? "Tap ▶ to walk into the deck and start the Gold Hunt."
+        : "Press → or D to walk into the deck and start the Gold Hunt.",
+      4500
+    );
   });
   document.addEventListener("afterhours:open", () => {
     if (state.control) setControlMode(false);
